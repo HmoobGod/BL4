@@ -363,6 +363,7 @@ class Vacuum:
         if type(high_gear_only) is not bool:raise ValueError('invalid rarity filter')
         self.high_gear_only=high_gear_only;self.ammo_reader=ammo_reader;self.health_reader=health_reader
         self.gear_move_allowed=gear_move_allowed;self.gear_move_times={}
+        self.ammo_in_flight={} # at most one outstanding observed reserve per exact body
         self.recent=deque();self.total_attempts=0;self.gear_targets={};self.gear_receipts={};self.recycled_cells=set()
         self.record=None;self.fault=False;self.busy=False;self.attempted=set();self.gear_ids=set();self.moved=0;self.next_due=0
 
@@ -386,13 +387,13 @@ class Vacuum:
             if not self.categories or not self.categories<=CATEGORIES or type(self.radius) not in (float,int) or not math.isfinite(self.radius) or not 5<=self.radius<=100:raise ValueError('select categories and 5–100m radius')
             _,_,key,objs,_=self.resolve();now=self.clock()
             self.record=(tuple(self.weak(o) for o in objs),key,self.thread(),math.inf if self.continuous else now+30)
-            self.attempted.clear();self.gear_ids.clear();self.gear_move_times.clear();self.recent.clear();self.gear_targets.clear();self.gear_receipts.clear();self.recycled_cells.clear();self.total_attempts=0;self.moved=0;self.next_due=now+.5
+            self.attempted.clear();self.gear_ids.clear();self.gear_move_times.clear();self.ammo_in_flight.clear();self.recent.clear();self.gear_targets.clear();self.gear_receipts.clear();self.recycled_cells.clear();self.total_attempts=0;self.moved=0;self.next_due=now+.5
         except Exception as exc:self.report('HOLD: vacuum '+str(exc)[:120]);return False
         self.report('EXPERIMENT: vacuum armed '+('until stopped in original session; ' if self.continuous else '30s; ')+', '.join(sorted(self.categories))+'; native pickup unverified');return True
 
     def stop(self,reason):
         if self.record is not None:
-            self.record=None;self.report(f'STOP: vacuum {reason}; {self.moved} native relocation successes, not confirmed pickups; moved items not restored')
+            self.record=None;self.ammo_in_flight.clear();self.report(f'STOP: vacuum {reason}; {self.moved} native relocation successes, not confirmed pickups; moved items not restored')
 
     def update_preferences(self,categories,radius,high_gear_only=None):
         """Committed persistent preferences only; preserve the original lease and ledger.
@@ -505,6 +506,30 @@ class Vacuum:
             return ratio if type(ratio) in (int,float) and math.isfinite(ratio) and 0<=ratio<=1 else None
         except Exception:return None
 
+    def ammo_ready(self,body,ratio,origin,lev,now):
+        """Serialize known reserve deliveries, without treating teleport as pickup.
+
+        A rise is only a reserve observation, not proof of award attribution.
+        If contact is unobserved, allow another distinct actor after a grace
+        interval only when the first is no longer crowding the player. A live
+        unreadable receipt holds this reserve, not the other vacuum categories.
+        """
+        receipt=self.ammo_in_flight.get(body)
+        if receipt is None:return True
+        if ratio is None:return False
+        ref,token,before,at=receipt
+        if now<=at:return False
+        if ratio>before:
+            del self.ammo_in_flight[body];return True
+        if now-at<3.:return False
+        try:
+            old=ref()
+            if old is not None:
+                if identity(old)!=token or old.Class._path_name()!=PICKUP:return False
+                if old.IsActorBeingDestroyed() is not True and level(old)==lev and distance(location(old),origin)<=200**2:return False
+        except Exception:return False
+        del self.ammo_in_flight[body];return True
+
     def health_need(self,pawn):
         try:
             key,ratio=self.health_reader(pawn)
@@ -540,7 +565,9 @@ class Vacuum:
                             body=result[1][4][0]
                             if body not in ammo_ratios:ammo_ratios[body]=self.ammo_need(pawn,body)
                             ratio=ammo_ratios[body]
-                            if ratio==1:continue
+                            if ratio==1:
+                                self.ammo_in_flight.pop(body,None);continue
+                            if self.continuous and not self.ammo_ready(body,ratio,origin,lev,now):continue
                         if result[2]=='health' and self.health_reader is not None:
                             if not health_checked:
                                 health_sample=self.health_need(pawn);health_checked=True
@@ -555,6 +582,18 @@ class Vacuum:
                 health=[c for c in candidates if c[0][2]=='health']
                 if health:
                     candidates=[c for c in candidates if c[0][2]!='health']+[min(health,key=lambda c:c[0][0])]
+            if self.continuous:
+                # Choose one nearest candidate for each positively observed reserve
+                # before truncating the scan. Distinct ammo, currency and gear can
+                # still fill the other dispatch slots instead of being starved.
+                nearest={};other=[]
+                for candidate in candidates:
+                    result,_,ratio=candidate
+                    if result[2]=='ammo' and ratio is not None:
+                        body=result[1][4][0]
+                        if body not in nearest or result[0]<nearest[body][0][0]:nearest[body]=candidate
+                    else:other.append(candidate)
+                candidates=other+list(nearest.values())
             # Keep nearest-first except a modest preference (at most 2x in
             # squared-distance score) for positively identified depleted ammo.
             for result,ref,ratio in nsmallest(4,candidates,key=lambda c:c[0][0]*(1 if c[2] is None else .5+.5*c[2])):
@@ -596,7 +635,10 @@ class Vacuum:
                     latest_ratio=self.ammo_need(pawn,item_key[4][0])
                     # Do not spend the attempt when a reserve is now full or
                     # a previously witnessed reserve becomes unreadable.
-                    if latest_ratio==1 or (ratio is not None and latest_ratio is None):continue
+                    if latest_ratio==1:
+                        self.ammo_in_flight.pop(item_key[4][0],None);continue
+                    if ratio is not None and latest_ratio is None:continue
+                    if self.continuous and not self.ammo_ready(item_key[4][0],latest_ratio,latest_origin,key[-1],self.clock()):continue
                 if kind=='health' and self.health_reader is not None:
                     latest_health=self.health_need(pawn)
                     if latest_health is None or latest_health[0]!=health_sample[0]:continue
@@ -651,7 +693,10 @@ class Vacuum:
                 except Exception as exc:
                     self.fault=True;self.stop('uncertain native relocation: '+str(exc)[:80]);return
                 if kind=='gear':self.gear_move_times[item_key[0]]=self.clock()
-                if moved is True:self.moved+=1
+                if moved is True:
+                    self.moved+=1
+                    if kind=='ammo' and self.continuous and latest_ratio is not None and self.record is snapshot:
+                        self.ammo_in_flight[item_key[4][0]]=(ref,item_key[0],latest_ratio,self.clock())
                 elif moved is not False:self.fault=True;self.stop('unexpected native result');return
             if not self.continuous and len(self.attempted)>=24:self.stop('attempt limit reached')
         except Airborne:
