@@ -19,6 +19,7 @@ MELEE_TRIAL_KEY = 'native_melee_damage'
 CATEGORY_DAMAGE_KEYS = frozenset(('native_gadget_damage','native_action_skill_damage'))
 RELOAD_TRIAL_KEY = 'native_weapon_reload'
 FIRE_RATE_TRIAL_KEY = 'native_weapon_fire_rate'
+CONTRACT_KEYS = {'contract_reward_xp':'Experience', 'contract_reward_eridium':'Eridium'}
 FAILED_XP_KEY = 'progress_enemy_xp'
 FAILED_XP_REASON = 'XP experiment failed; disabled pending a different mechanism.'
 NEW_MOVE_KEYS = frozenset(('ladder_ascend', 'ladder_descend', 'slam_height', 'ground_friction', 'braking_friction', 'slide_speed'))
@@ -48,7 +49,7 @@ def rarity_slider(identifier, label):
 
 def progression_slider(identifier, label):
     return SliderOption(identifier, 1.0, 1.0, 10.0, step=0.1, is_integer=False,
-                        display_name=label, description=('Experimental native earned reward trial; actual reward unverified.' if identifier in REWARD_KEYS - {FAILED_XP_KEY} else 'Preview only - reward hook not verified.'))
+                        display_name=label, description=('Experimental native earned reward trial; actual reward unverified.' if identifier in REWARD_KEYS - {FAILED_XP_KEY} or identifier=='progress_mission_xp' else 'Preview only - reward hook not verified.'))
 
 
 def toggle(identifier, label):
@@ -79,7 +80,7 @@ CATEGORIES = [
 ]
 PREVIEW = [o for _, _, items in CATEGORIES for o in items if o is not probe]
 _PREVIEW_BY_KEY = {o.identifier: o for o in PREVIEW}
-_COMPACT_OPTIONS = tuple(tuple(o for o in items if o is probe or o.identifier in ('overall_loot_luck','progress_money') or (o.identifier in FEATURES and o.identifier not in DAMAGE_HOLD)) for _, _, items in CATEGORIES)
+_COMPACT_OPTIONS = tuple(tuple(o for o in items if o is probe or o.identifier in ('overall_loot_luck','progress_money','progress_mission_xp','progress_eridium') or (o.identifier in FEATURES and o.identifier not in DAMAGE_HOLD)) for _, _, items in CATEGORIES)
 # Explicit opt-in, separate from legacy saved preview values. Defaults stay vanilla.
 auto_master = BoolOption('persistent_master', False, display_name='Internal activation gate (legacy settings)')
 auto_consent = BoolOption('persistent_offline', False, display_name='I use Offline Local Only; tuning mods disabled')
@@ -571,7 +572,7 @@ def draw():
     if _category == 0 and not compact:
         ui.text_wrapped('Damage slider uses equipped ordinary gun fire behavior by default, or the explicitly selected actor formula backend. Separate isolated native gun test uses the same selection (formula-witnessed actor entry first, removable weapon attribute fallback). Elemental and incoming modifiers are separate; hit effects unverified.')
     if _category == 1 and not compact:
-        ui.text_wrapped('Pickup cash: continuous formula-witnessed toggle or isolated 30-second trial. Eridium: isolated formula-witnessed trial only; actual award unverified. XP experiment failed; XP controls are preview only. Use a backup character; earned rewards are not reversed.')
+        ui.text_wrapped('Pickup cash: continuous formula-witnessed toggle or isolated 30-second trial. Eridium: isolated formula-witnessed trial only; actual award unverified. Enemy XP experiment failed; contract XP and Eridium calculation tests are separate, and only affect matching reflected calculations. Use a backup character; earned rewards are not reversed.')
         ui.text_wrapped(_reward_summary)
         if ui.button('Run read-only reward compatibility check'):
             inspect_attribute_compatibility()
@@ -727,7 +728,7 @@ def draw():
     for o in options:
         value = displayed_selection(o)
         label = o.display_name + '##' + o.identifier
-        if (o.identifier not in FEATURES or o.identifier in DAMAGE_HOLD) and o is not probe and o.identifier not in REWARD_KEYS and o.identifier!='overall_loot_luck':
+        if (o.identifier not in FEATURES or o.identifier in DAMAGE_HOLD) and o is not probe and o.identifier not in REWARD_KEYS and o.identifier not in ('overall_loot_luck','progress_mission_xp'):
             ui.text_wrapped(o.display_name + ' — HOLD / preview only')
         if isinstance(o, BoolOption):
             edited, value = ui.checkbox(label, value)
@@ -758,6 +759,10 @@ def draw():
         # Keep manual experiments next to their selection, not below all sliders.
         selected = o
         key = o.identifier
+        if key in ('progress_mission_xp','progress_eridium'):
+            ui.text_wrapped('Experimental contract reward calculation only; can affect displayed amounts without changing actual awards. Other XP and currency sources unchanged. Use a backup character.')
+            if displayed_selection(o)>1. and not health_fault() and not health_active() and auto_master.value is not True and ui.button('Test contract '+('XP' if key=='progress_mission_xp' else 'Eridium')+' calculation (30 sec)'):
+                activate_feature('contract_reward_xp' if key=='progress_mission_xp' else 'contract_reward_eridium',displayed_selection(o))
         if key in REWARD_KEYS:
             if key=='progress_money':
                 flag=NATIVE_AUTO_OPTIONS['native_rate_cash']
@@ -1480,6 +1485,27 @@ def begin_blackboard_reward(key, selection):
     else:_health_pulse.begin()
 
 
+def begin_contract_reward(kind, selection):
+    global _health_pulse
+    from .contract_rewards import ContractBinding, ContractRewardTrial, DEF, GETTERS
+    if health_fault() or health_active() or _automation_leases or (_controller is not None and (_controller.records or _controller.fault)):
+        raise ValueError('restore existing features before contract reward calculation trial')
+    sdk=sys.modules['unrealsdk'];u=sdk.unreal;hooks=sdk.hooks
+    defs=[d for d in sdk.find_all('ScriptStruct',exact=False) if d._path_name()==DEF]
+    if len(defs)!=1:raise ValueError('native attribute definition struct unavailable')
+    fs=[f for f in sdk.find_all('Function',exact=False) if str(f.Name) in GETTERS]
+    binding=ContractBinding(fs,u.FGbxDefPtr,defs[0]);session=bound_session(sdk)
+    def permitted():
+        return (mod.is_enabled is True and _offline_confirmed and auto_master.value is not True and not _auto_owned
+                and not _automation_leases and not conflicting_mods() and _monitor_registered
+                and not (_controller is not None and (_controller.records or _controller.fault))
+                and _monitor_thread==threading.get_ident() and time.monotonic()-_monitor_seen<=2.
+                and hooks.has_hook(_MONITOR_PATH,hooks.Type.POST_UNCONDITIONAL,_MONITOR_ID) is True)
+    _health_pulse=ContractRewardTrial(kind,selection,binding,hooks,lambda:current_session(session),u.WeakPointer,
+                                     time.monotonic,threading.get_ident,report_live,permitted)
+    _health_pulse.begin()
+
+
 def make_native_resource_rate(mode,selection,*,persistent=False):
     from .native_resource_rates import (NativeBinding, NativeRateTrial, SPECS as RATE_SPECS,
                                         TARGETS, RESOURCE_MODES, SHIELD_MODES, SHIELD_PASSIVE_MODE, LUCK_MODE, WEAPON_MODE, RELOAD_MODE, FIRE_RATE_MODE, CONTAGION_MODE, FORGE_MODE, FORGE_RESOURCE, bind_health_readers, make_local_resolver, original_pool_identity)
@@ -1844,7 +1870,7 @@ def activate_feature(key, selection):
             raise ValueError('fault latched; exit game')
         if health_active():
             raise ValueError('stop isolated health recovery first')
-        if key in REWARD_KEYS | CATEGORY_DAMAGE_KEYS | {MELEE_TRIAL_KEY,GUN_TRIAL_KEY,RELOAD_TRIAL_KEY,FIRE_RATE_TRIAL_KEY,'native_rate_gear_luck','native_rate_health','native_rate_cooldown','native_rate_duration','native_rate_missing_health','native_rate_shield_idle_rate','native_rate_shield_idle_delay','health_pulse','health_overtime','health_regen_native','shield_regen_native','shield_pulse','skill_cooldown','skill_duration','repair_assist','repair_assist_continuous','reload_assist','reload_continuous','loot_vacuum','loot_vacuum_continuous'} and _controller is not None and _controller.records:
+        if key in REWARD_KEYS | CONTRACT_KEYS.keys() | CATEGORY_DAMAGE_KEYS | {MELEE_TRIAL_KEY,GUN_TRIAL_KEY,RELOAD_TRIAL_KEY,FIRE_RATE_TRIAL_KEY,'native_rate_gear_luck','native_rate_health','native_rate_cooldown','native_rate_duration','native_rate_missing_health','native_rate_shield_idle_rate','native_rate_shield_idle_delay','health_pulse','health_overtime','health_regen_native','shield_regen_native','shield_pulse','skill_cooldown','skill_duration','repair_assist','repair_assist_continuous','reload_assist','reload_continuous','loot_vacuum','loot_vacuum_continuous'} and _controller is not None and _controller.records:
             raise ValueError('restore active modifiers before isolated health recovery')
         if not mod.is_enabled:
             raise ValueError('mod disabled')
@@ -1879,6 +1905,9 @@ def execute_activation(key, selection):
     # Called exclusively by monitor_tick after the explicit queued F8 action.
     if key == FAILED_XP_KEY:
         raise ValueError(FAILED_XP_REASON)
+    if key in CONTRACT_KEYS:
+        begin_contract_reward(CONTRACT_KEYS[key],selection)
+        return
     if key in REWARD_KEYS | CATEGORY_DAMAGE_KEYS | {MELEE_TRIAL_KEY,GUN_TRIAL_KEY,RELOAD_TRIAL_KEY,FIRE_RATE_TRIAL_KEY}:
         begin_blackboard_reward(key, selection)
         return
