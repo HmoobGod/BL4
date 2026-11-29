@@ -535,3 +535,41 @@ class EridiumOverlapTrial(KillXPTrial):
         # Preserve ambiguous fallback values instead of a second query; actual
         # native formula may be overridden by a constant on the item base.
         return return_value(original,default,self.selection,integer)
+
+
+class IndependentCurrencyTrial(EridiumOverlapTrial):
+    """Choose independent scales for natural, exact cash/Eridium pickups.
+
+    One shared calculation hook, one event scope, no global multiplier write.
+    Retains the original Eridium-only trial as a separate fallback.
+    """
+    event_label='independent cash and Eridium pickup calculation; native awards unverified'
+
+    def __init__(self, scales, binding, hooks, context, weak, clock, thread, report, permission):
+        if (type(scales) is not tuple or len(scales)!=2 or
+                any(type(s) not in (int,float) or not math.isfinite(s) or not 1<=s<=10 for s in scales)
+                or max(scales)<=1):
+            raise ValueError('choose at least one currency above 1x, through 10x')
+        super().__init__(max(scales),binding,hooks,context,weak,clock,thread,report,permission)
+        self.scales=dict(zip(('cash','eridium'),map(float,scales),strict=True))
+        self.hook_id='bl4_custom_independent_currency_r63'
+        self.label='independent currency pickup'
+
+    def pickup_witness(self,a,pawn):
+        from .loot_vacuum import PICKUP, CASH_SINGLE_STACK_BODY, ERIDIUM_SINGLE_STACK_BODY, pickup_body_witness, classify, active, level
+        if (a.Class._path_name()!=PICKUP or not active(a) or level(a)!=level(pawn)
+                or a.HasAuthority() is not True or a.Owner is not None
+                or a.RootPrimitiveComponent is None or identity(a.RootPrimitiveComponent.Outer)!=identity(a)
+                or a.UsableActorState.bInteractabilityLockedReplicated is not False):
+            raise ValueError('pickup not eligible')
+        witness=pickup_body_witness(a)
+        kind={CASH_SINGLE_STACK_BODY:'cash',ERIDIUM_SINGLE_STACK_BODY:'eridium'}.get(witness[0])
+        if len(witness)!=4 or kind is None or classify(a)!=kind or self.scales[kind]==1.:
+            raise ValueError('not a selected exact currency pickup')
+        return witness+(kind,)
+
+    def adjust(self,original,default,integer,func,name,owner):
+        # Parent already verified the same original live pickup after the getter.
+        # Select by immutable event witness, never by caller-provided currency.
+        if self.event is None:return original
+        return return_value(original,default,self.scales[self.event[3][-1]],integer)

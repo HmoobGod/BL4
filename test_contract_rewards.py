@@ -298,3 +298,66 @@ class EridiumOverlapUI(SimpleF8):
         m=self.m;m._category=1;m._compact_view=True;m._PREVIEW_BY_KEY['progress_eridium'].value=3.
         seen=[];m.activate_feature=lambda *args:seen.append(args)
         labels=self.render(clicks=['Test native Eridium pickup calculation (30 sec)']);self.assertIn('Test native Eridium pickup calculation (30 sec)',labels);self.assertIn('Test contract Eridium calculation (30 sec)',labels);self.assertEqual(seen,[(m.ERIDIUM_OVERLAP_KEY,3.)]);self.assertNotIn(m.ERIDIUM_OVERLAP_KEY,m.REWARD_KEYS)
+
+
+class IndependentCurrencyTests(unittest.TestCase):
+    def setUp(self):
+        self.f=EridiumOverlapTests();self.f.setUp();self.addCleanup(self.f.doCleanups)
+        self.C=self.f.C;self.h=self.f.f.hooks
+    def lane(self,scales=(2.,5.)):
+        f=self.f.f
+        return self.C.IndependentCurrencyTrial(scales,f.binding,f.hooks,lambda:(f.pc,f.pawn,f.world,f.eligible),lambda o:lambda:o,lambda:f.now,lambda:f.tid,f.messages.append,lambda:f.allowed)
+    def start(self,scales=(2.,5.)):
+        l=self.lane(scales);self.assertTrue(l.begin(),self.f.f.messages);return l
+    def body(self,kind):
+        import struct
+        f=self.f;a=f.a
+        a.BodyData.Name=f.V.CASH_SINGLE_STACK_BODY if kind=='cash' else f.V.ERIDIUM_SINGLE_STACK_BODY
+        a.BodyData.Outer.Name=a.BodyData.Name.rpartition('.')[0]
+        a.AttractEffectComponent.OverrideParameters.ParameterData=struct.pack('<4f',*((1.,1.,0.,1.) if kind=='cash' else (.5,0.,1.,1.)))
+    def post(self,l):l.event_post(self.f.a,None,None,self.f.a.OnActorOverlap)
+    def test_two_independent_scales_same_lease(self):
+        l=self.start();self.body('cash');self.f.event(l);self.assertEqual(self.f.getter(l),(self.h.Block,4.));self.post(l)
+        self.assertIsNone(self.f.getter(l));self.body('eridium');self.f.event(l);self.assertEqual(self.f.getter(l,integer=True),(self.h.Block,10));self.post(l);self.assertEqual(l.count,2)
+    def test_cash_only_neutral_eridium(self):
+        l=self.start((3.,1.));self.f.event(l);self.assertIsNone(self.f.getter(l));self.body('cash');self.f.event(l);self.assertEqual(self.f.getter(l),(self.h.Block,6.))
+    def test_eridium_only_neutral_cash(self):
+        l=self.start((1.,4.));self.body('cash');self.f.event(l);self.assertIsNone(self.f.getter(l));self.body('eridium');self.f.event(l);self.assertEqual(self.f.getter(l),(self.h.Block,8.))
+    def test_currency_body_switch_inside_getter_not_scaled(self):
+        l=self.start();self.body('cash');self.f.event(l);self.f.f.on_call=lambda:self.body('eridium');self.assertEqual(self.f.getter(l),(self.h.Block,2.));l.tick();self.assertFalse(self.h.entries)
+    def test_cash_wrong_beam_and_package(self):
+        l=self.start();self.body('cash');self.f.a.BodyData.Outer.Name='bad';self.f.event(l);self.assertIsNone(self.f.getter(l));self.body('cash');self.f.a.AttractEffectComponent.OverrideParameters.ParameterData=bytes(16);self.f.event(l);self.assertIsNone(self.f.getter(l));self.assertFalse(self.f.f.calls)
+    def test_cash_foreign_recipient(self):
+        l=self.start();self.body('cash');self.f.event(l,other=Node());self.assertIsNone(self.f.getter(l));self.assertFalse(self.f.f.calls)
+    def test_nested_distinct_pickup_never_cross_scales(self):
+        l=self.start();self.body('cash');self.f.event(l);self.body('eridium');self.f.event(l);self.assertIsNone(self.f.getter(l));l.tick();self.assertFalse(self.h.entries)
+    def test_invalid_pairs(self):
+        for x in ((1.,1.),(0.,2.),(2.,11.),(True,3.),(2.,float('nan')),[2.,3.],2.,(2.,)):
+            with self.assertRaises(ValueError):self.lane(x)
+    def test_no_global_multiplier_getter(self):
+        l=self.start();self.body('cash');self.f.event(l);self.assertIsNone(self.f.getter(l,name='Att_PickupCash_Multiplier'));self.assertIsNone(self.f.getter(l,name='Att_PickupEridium_Multiplier'));self.assertFalse(self.f.f.calls)
+    def test_stop_cleanup(self):
+        l=self.start();self.body('cash');self.f.event(l);l.stop('restore');self.assertIsNone(self.f.getter(l));l.tick();self.assertFalse(self.h.entries)
+    def test_dispatch(self):
+        m=self.f.f.base.m;seen=[];m.begin_contract_reward=lambda *a:seen.append(a);m.execute_activation(m.INDEPENDENT_CURRENCY_KEY,(2.,5.));self.assertEqual(seen,[('IndependentCurrency',(2.,5.))])
+
+    def test_actual_factory_two_currencies_and_restore(self):
+        import sys, threading, time
+        from unittest.mock import patch
+        f=self.f.f;m=f.base.m;h=self.h;h.entries[(m._MONITOR_PATH,h.Type.POST_UNCONDITIONAL,m._MONITOR_ID)]='monitor'
+        sdk=Node(hooks=h,unreal=Node(FGbxDefPtr=FGbxDefPtr,WeakPointer=lambda o:lambda:o),find_all=lambda cls,exact=False:[f.attr] if cls=='ScriptStruct' else f.funcs)
+        for name,fn in zip(self.C.GETTERS,f.funcs):fn.Name=name;fn._path_name=lambda n=name:self.C.LIB+n
+        m.bound_session=lambda _:'scope';m.current_session=lambda _:(f.pc,f.pawn,f.world,f.eligible)
+        m._monitor_registered=True;m._monitor_thread=threading.get_ident();m._monitor_seen=time.monotonic();m._offline_confirmed=True;m.report_live=f.messages.append
+        with patch.dict(sys.modules,{'unrealsdk':sdk}):
+            m.execute_activation(m.INDEPENDENT_CURRENCY_KEY,(2.,5.));l=m._health_pulse;self.assertTrue(m.health_active(),f.messages)
+            self.body('cash');self.f.event(l);self.assertEqual(self.f.getter(l),(h.Block,4.));self.post(l)
+            self.body('eridium');self.f.event(l);self.assertEqual(self.f.getter(l),(h.Block,10.));self.post(l)
+            m.stop_health_pulse('restore');l.tick();self.assertFalse(m.health_active());self.assertEqual(len(h.entries),1)
+
+
+class IndependentCurrencyUI(SimpleF8):
+    def test_reuses_both_existing_sliders(self):
+        m=self.m;m._category=1;m._compact_view=True;m._PREVIEW_BY_KEY['progress_money'].value=2.;m._PREVIEW_BY_KEY['progress_eridium'].value=5.
+        seen=[];m.activate_feature=lambda *a:seen.append(a)
+        labels=self.render(clicks=['Test independent cash and Eridium pickups (30 sec)']);self.assertIn('Test independent cash and Eridium pickups (30 sec)',labels);self.assertIn('Test native Eridium pickup calculation (30 sec)',labels);self.assertEqual(seen,[(m.INDEPENDENT_CURRENCY_KEY,(2.,5.))])
