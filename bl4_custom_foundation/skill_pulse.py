@@ -268,8 +268,8 @@ class SkillPulse:
         if adaptive_api is not None and (not (self.continuous or self.read_only) or len(adaptive_api)!=2): raise ValueError('adaptive mode requires continuous and two getters')
         if native_refill is not None and (adaptive_api is None or not callable(native_refill)):raise ValueError('native refill requires adaptive cross-checks')
         self.native_refill=native_refill
-        if direct_api is not None and (mode!='cooldown' or (native_refill is None and not read_only) or len(direct_api)!=4):
-            raise ValueError('named main cooldown requires dedicated adaptive cooldown')
+        if direct_api is not None and ((mode!='cooldown' and read_only) or (native_refill is None and not read_only) or len(direct_api)!=4):
+            raise ValueError('named primary resource requires dedicated adaptive skill mode')
         self.direct_api=direct_api;self.named_max=None
         if event_class is not None and (mode!='duration' or native_refill is None or self.follow):
             raise ValueError('Cross-Fire lifecycle requires dedicated adaptive duration and follow OFF')
@@ -376,12 +376,23 @@ class SkillPulse:
                 if not 0<=actual<=1 or abs(actual-expected)>.005: raise ValueError('native action skill percent disagrees with selected resource')
         named=None
         if peers:
-            cur,p=direct_sample(self.direct_api,pawn,resources[0],self.ht)
-            maxv=raw[0][1]
-            if abs(p-values[0])>.005 or abs(cur-raw[0][0])>maxv*.005 or abs(cur/maxv-p)>.005:
-                raise ValueError('named main cooldown disagrees with component')
-            if not initial and maxv!=self.named_max:raise ValueError('named main cooldown maximum changed')
-            named=(cur,maxv,tuple(direct_sample(self.direct_api,pawn,h,self.ht) for h in peers))
+            idx=0 if self.mode=='cooldown' else 1
+            cur,p=direct_sample(self.direct_api,pawn,resources[idx],self.ht)
+            maxv=raw[idx][1]
+            if abs(p-values[idx])>.005 or abs(cur-raw[idx][0])>maxv*.005 or abs(cur/maxv-p)>.005:
+                raise ValueError('named primary '+self.mode+' disagrees with component')
+            if not initial and maxv!=self.named_max:raise ValueError('named primary '+self.mode+' maximum changed')
+            # Duration is selected from the exact independently resolved
+            # DurationPoolDef of a positively identified main cooldown layout.
+            # Its primary cooldown is an additional read-only peer.
+            if idx==1:
+                cd,cd_ratio=direct_sample(self.direct_api,pawn,resources[0],self.ht)
+                if abs(cd-raw[0][0])>raw[0][1]*.005 or abs(cd_ratio-values[0])>.005 or abs(cd/raw[0][1]-cd_ratio)>.005:
+                    raise ValueError('named duration cooldown peer disagrees with component')
+                peer_values=(*tuple(direct_sample(self.direct_api,pawn,h,self.ht) for h in peers),(cd,cd_ratio,raw[0][1]))
+            else:
+                peer_values=tuple(direct_sample(self.direct_api,pawn,h,self.ht) for h in peers)
+            named=(cur,maxv,peer_values)
         # Getter calls can invalidate inline or external definitions or membership.
         # Re-resolve the complete selected candidate before every native dispatch.
         if refresh or (initial and peers):
@@ -400,7 +411,7 @@ class SkillPulse:
             self.record=(tuple(self.weak(x) for x in objs),tuple(identity(x) for x in objs),self.thread(),math.inf if self.continuous else now+30,now+1,key)
             self.prev=v;self.pending=None;self.rises=0;self.sample_at=now;self.last_delta=None;self.follow_candidate=None;self.event_active=False
         except Exception as e:self.report('HOLD: skill assist '+str(e)[:120]);return False
-        self.report('EXPERIMENT: '+('named main cooldown' if named is not None else self.mode)+' assist armed '+('for this session' if self.continuous else 'for 30 seconds'));return True
+        self.report('EXPERIMENT: '+('named primary '+self.mode if named is not None else self.mode)+' assist armed '+('for this session' if self.continuous else 'for 30 seconds'));return True
     def stop(self,reason):
         if self.record is not None:
             self.record=None;self.pending=None;self.prev=None;self.rises=0;self.sample_at=None;self.last_delta=None;self.follow_candidate=None;self.event_active=False;self.event_epoch+=1
@@ -457,7 +468,7 @@ class SkillPulse:
                 fresh=self.resolve(refresh=True);freshp=fresh[4][idx]
                 if named is not None:
                     if fresh[5] is None or abs(named[1]-fresh[5][1])>1e-5 or abs(named[0]-fresh[5][0])>fresh[5][1]*.005:
-                        raise ValueError('named main cooldown changed before refill')
+                        raise ValueError('named primary resource changed before refill')
                 last=self.context()
                 if not last[3] or tuple(identity(x) for x in last[:3])!=ids[:3] or self.thread()!=tid:raise ValueError('session changed before skill refill')
                 if self.record is None or self.clock()>=end or abs(freshp-p)>.005 or not .05<freshp<.90 or (idx==0 and freshp<=old) or (idx==1 and freshp>=old):self.stop('resource changed before refill');return
@@ -479,7 +490,7 @@ class SkillPulse:
                     cur,maxv,peers=fresh[5]
                     amount=min((cap-freshp)*maxv, cap*maxv-cur)
                     if not 0<amount<=maxv*.01000001:return
-                    self.direct_api[2](fresh[0][1],fresh[3][0],amount)
+                    self.direct_api[2](fresh[0][1],fresh[3][idx],amount)
                 elif self.native_refill is not None:
                     self.native_refill(fresh[2],cap-freshp,0) # historical Normal=0; no retry
                 else:self.api[3](fresh[2],fresh[3][idx],cap-freshp,cap)
@@ -490,12 +501,13 @@ class SkillPulse:
                 observed=observation[4]
                 after=observed[idx]
                 if fresh[5] is not None:
-                    if observation[5] is None:raise ValueError('named main cooldown lost')
+                    if observation[5] is None:raise ValueError('named primary resource lost')
                     cur,maxv,peers=fresh[5];aftercur,aftermax,afterpeers=observation[5]
                     if (abs(aftermax-maxv)>1e-5 or aftercur>cur+amount+.005*maxv or
-                            len(peers)!=len(afterpeers) or any(abs(a[0]-b[0])>1e-4 or abs(a[1]-b[1])>.005 for a,b in zip(peers,afterpeers,strict=True))):
-                        raise ValueError('named cooldown or excluded resource changed unexpectedly')
-                    if aftercur<=cur:self.stop('named cooldown readback ineffective');return
+                            len(peers)!=len(afterpeers) or any(len(a)!=len(b) or abs(a[0]-b[0])>1e-4 or abs(a[1]-b[1])>.005
+                                or (len(a)==3 and abs(a[2]-b[2])>1e-5) for a,b in zip(peers,afterpeers,strict=True))):
+                        raise ValueError('named primary or excluded resource changed unexpectedly')
+                    if aftercur<=cur:self.stop('named primary resource readback ineffective');return
                 if self.native_refill is not None:
                     last=self.context()
                     if self.record is None or not last[3] or tuple(identity(x) for x in last[:3])!=ids[:3] or self.thread()!=tid:

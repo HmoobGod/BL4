@@ -3162,7 +3162,7 @@ def make_automation_lane(kind, session):
         u=sdk.unreal
         adaptive=adaptive_mode
         if native_mode and not adaptive:raise ValueError('dedicated native refill requires adaptive mode')
-        functions=[f for f in sdk.find_all('Function',exact=False) if str(f.Name) in SPECS or (adaptive and str(f.Name) in ACTION_NAMES) or (native_mode and str(f.Name) in NATIVE_REFILL_NAMES) or (native_mode and kind=='skill_cooldown' and str(f.Name) in DIRECT_NAMES)]
+        functions=[f for f in sdk.find_all('Function',exact=False) if str(f.Name) in SPECS or (adaptive and str(f.Name) in ACTION_NAMES) or (native_mode and str(f.Name) in NATIVE_REFILL_NAMES) or (native_mode and str(f.Name) in DIRECT_NAMES)]
         ref,api=bind(functions,loot_bound)
         mode=kind.split('_',1)[1]
         extra=bind_action_percent(functions,loot_bound,mode,ref) if adaptive else None
@@ -3170,7 +3170,7 @@ def make_automation_lane(kind, session):
         if event_mode and (native is None or follow_mode):raise ValueError('Cross-Fire event gate requires dedicated adaptive duration and follow OFF')
         event_class=ensure_crossfire_events() if event_mode else None
         direct=None
-        if native_mode and kind=='skill_cooldown':
+        if native_mode:
             try:direct=bind_direct_cooldown(functions,loot_bound)
             except (ValueError,AttributeError,TypeError):pass  # ordinary dedicated path unchanged
         return SkillPulse(context,u.WeakPointer,u.FGameDataHandle,u.WrappedInlineStruct,u.WrappedStruct,ref,api,lambda:sdk.find_all('GbxSkill',exact=True),time.monotonic,threading.get_ident,report_live,mode,continuous=True,adaptive_api=extra,rate=normalize(SKILL_RATES[kind],SKILL_RATES[kind].value),soft_identifier=getattr(getattr(u,'ZSoftObjectProperty',None),'_get_identifier_from_array',None),follow=follow_mode,native_refill=native,event_class=event_class,direct_api=direct)
