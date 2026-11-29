@@ -356,12 +356,13 @@ class Airborne(ValueError):
 
 class Vacuum:
     """One lease, one attempt per object, no retry or automatic gear collection."""
-    def __init__(self,context,weak,find,make,clock,thread,report,categories,radius,continuous=False,high_gear_only=False,ammo_reader=None,health_reader=None):
+    def __init__(self,context,weak,find,make,clock,thread,report,categories,radius,continuous=False,high_gear_only=False,ammo_reader=None,health_reader=None,gear_move_allowed=None):
         self.context,self.weak,self.find,self.make=context,weak,find,make
         self.clock,self.thread,self.report=clock,thread,report
         self.categories=frozenset(categories);self.radius=radius;self.continuous=continuous
         if type(high_gear_only) is not bool:raise ValueError('invalid rarity filter')
         self.high_gear_only=high_gear_only;self.ammo_reader=ammo_reader;self.health_reader=health_reader
+        self.gear_move_allowed=gear_move_allowed;self.gear_move_times={}
         self.recent=deque();self.total_attempts=0;self.gear_targets={};self.gear_receipts={};self.recycled_cells=set()
         self.record=None;self.fault=False;self.busy=False;self.attempted=set();self.gear_ids=set();self.moved=0;self.next_due=0
 
@@ -385,7 +386,7 @@ class Vacuum:
             if not self.categories or not self.categories<=CATEGORIES or type(self.radius) not in (float,int) or not math.isfinite(self.radius) or not 5<=self.radius<=100:raise ValueError('select categories and 5–100m radius')
             _,_,key,objs,_=self.resolve();now=self.clock()
             self.record=(tuple(self.weak(o) for o in objs),key,self.thread(),math.inf if self.continuous else now+30)
-            self.attempted.clear();self.gear_ids.clear();self.recent.clear();self.gear_targets.clear();self.gear_receipts.clear();self.recycled_cells.clear();self.total_attempts=0;self.moved=0;self.next_due=now+.5
+            self.attempted.clear();self.gear_ids.clear();self.gear_move_times.clear();self.recent.clear();self.gear_targets.clear();self.gear_receipts.clear();self.recycled_cells.clear();self.total_attempts=0;self.moved=0;self.next_due=now+.5
         except Exception as exc:self.report('HOLD: vacuum '+str(exc)[:120]);return False
         self.report('EXPERIMENT: vacuum armed '+('until stopped in original session; ' if self.continuous else '30s; ')+', '.join(sorted(self.categories))+'; native pickup unverified');return True
 
@@ -493,6 +494,7 @@ class Vacuum:
         if kind not in self.categories:return None
         native = native_gear_identity(a) if kind == 'gear' else None
         if native is not None and native[0] in self.gear_ids:return None
+        if kind=='gear' and self.gear_move_allowed is not None and self.gear_move_allowed(token,native) is not True:return None
         dlc = dlc_gear_witness(a) if kind == 'gear' else None
         return dist,key+(native,dlc,pickup_body_witness(a)),kind
 
@@ -632,7 +634,10 @@ class Vacuum:
                 if self.record is not snapshot:return
                 if self.clock()>=snapshot[3] or self.thread()!=snapshot[2]:
                     self.stop('scope ended during final pickup checks');return
-                if kind == 'gear' and native is not None:self.gear_ids.add(native[0])
+                if kind == 'gear':
+                    if self.gear_move_allowed is not None and self.gear_move_allowed(item_key[0],native) is not True:continue
+                    if native is not None:self.gear_ids.add(native[0])
+                    self.gear_move_times[item_key[0]]=self.clock()
                 if kind=='health' and self.health_reader is not None:
                     # Consume at most one health relocation per scan. Do not infer healing
                     # from teleport success; the next scan observes current health anew.
@@ -645,6 +650,7 @@ class Vacuum:
                 try: moved=teleport(target,rot)
                 except Exception as exc:
                     self.fault=True;self.stop('uncertain native relocation: '+str(exc)[:80]);return
+                if kind=='gear':self.gear_move_times[item_key[0]]=self.clock()
                 if moved is True:self.moved+=1
                 elif moved is not False:self.fault=True;self.stop('unexpected native result');return
             if not self.continuous and len(self.attempted)>=24:self.stop('attempt limit reached')

@@ -16,7 +16,7 @@ Safeguards:
 - Per-category bounded calibration (max_age=300s), matched PRE/POST, stale-pending/reentrancy/self-calibration guards
 - Fresh classification, category, rarity, distance, capacity, target identity, and permission checks immediately before dispatch
 - Handles delayed asynchronous native acquisition receipts without duplicate requests; stops on timeout/uncertainty
-- Yields to active Loot Vacuum gear relocation to prevent contention
+- Yields to in-flight Loot Vacuum relocation and per-actor settle window
 """
 from collections import deque
 import math
@@ -268,6 +268,19 @@ class ManualPickupCalibrator:
         self.pending = None
         self.calibrated_by_category.clear()
 
+    def calibration_in_flight(self):
+        if self._busy or self._self_dispatching:
+            return True
+        if self.pending is None:
+            return False
+        # Missing manual POST never leaves automation permanently paused. The
+        # unmatched observation cannot establish a valid calibration.
+        age = self.clock() - self.pending[2]
+        if age > self.max_call_elapsed:
+            self.pending = None
+            return False
+        return True
+
     def set_self_dispatching(self, active):
         self._self_dispatching = bool(active)
         if active:
@@ -414,6 +427,7 @@ class GearPickupCollector:
         *,
         item_id_reader=ground_gear_identity,
         vacuum_contending=lambda: False,
+        pickup_ready=lambda actor_id: True,
         radius=1500.0,
         high_only=False,
         interval=0.35,
@@ -435,6 +449,7 @@ class GearPickupCollector:
         self.report = report
         self.permission = permission
         self.vacuum_contending = vacuum_contending
+        self.pickup_ready = pickup_ready
         self.radius = float(radius)
         self.high_only = bool(high_only)
         self.interval = float(interval)
@@ -551,7 +566,7 @@ class GearPickupCollector:
             if self.pending_receipt is not None:
                 return self._check_pending_receipt(pc, pawn, now)
             self.record = (refs, scope_ids, tid, now + self.interval)
-            if self.vacuum_contending() is True:
+            if self.vacuum_contending() is True or self.calibrator.calibration_in_flight():
                 return False
             capacity, count_before, _ = backpack_slot_entries(pc, pawn)
             if count_before >= capacity:
@@ -576,6 +591,7 @@ class GearPickupCollector:
             fresh_cal = self.calibrator.get_calibration(category, scope_ids, self.clock())
             if (self.permission() is not True or self.thread() != tid
                     or self.vacuum_contending() is True
+                    or self.calibrator.calibration_in_flight()
                     or fresh_cal is None or fresh_cal[1] != use_name or use_name not in ALLOWED_USE_TYPES):
                 self.stop('pre-dispatch permission or calibration changed')
                 return False
@@ -612,7 +628,8 @@ class GearPickupCollector:
             fresh_cal = self.calibrator.get_calibration(category,scope_ids,self.clock(),witness,final_dist)
             if (fresh_cal is None or fresh_cal[1] != use_name or not 0 <= final_dist <= self.radius
                     or self.permission() is not True or self.thread() != tid or self.record is None
-                    or self.vacuum_contending() is True or actor_ref() is None
+                    or self.vacuum_contending() is True or self.pickup_ready(actor_id) is not True
+                    or self.calibrator.calibration_in_flight() or actor_ref() is None
                     or identity(actor_ref()) != actor_id or self.item_id_reader(live_actor) != ground_ident):
                 return False
             bound = pc2.ServerUseObject
@@ -670,7 +687,7 @@ class GearPickupCollector:
                 if not pickup_interactable(actor):
                     continue
                 actor_id = identity(actor)
-                if actor_id in self.attempted_actors:
+                if actor_id in self.attempted_actors or self.pickup_ready(actor_id) is not True:
                     continue
                 if self.classify_pickup(actor) != 'gear':
                     continue

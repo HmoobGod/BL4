@@ -611,7 +611,7 @@ def draw():
             draw_feature_toggle(ui,option)
             ui.text(kind+': '+(_automation_status.get(kind, 'Waiting') if feature_enabled(option) else 'Off'))
         if 'Loot Vacuum' in panels:
-            ui.text_wrapped('Experimental Loot Vacuum: select categories, then arm a short test or continuous session. Gear moves into separate nearby positions for manual pickup; full placement area pauses gear only; collected gear can free reserved positions. Health pickups require missing living flesh health. Completed moves are not reversed.')
+            ui.text_wrapped('Experimental Loot Vacuum: select categories, then arm a short test or continuous session. Gear moves into separate nearby positions. Enable calibrated automatic equipment pickup to collect eligible gear after relocation; uncalibrated or out-of-reach gear remains for manual pickup. Full placement area pauses gear only; collected gear can free reserved positions. Health pickups require missing living flesh health. Completed moves are not reversed.')
             if not health_active():
                 for kind in _vacuum_filters:
                     edited, selected = ui.checkbox('Vacuum '+kind+'##vacuum_'+kind, _vacuum_filters[kind])
@@ -3034,6 +3034,36 @@ def ensure_gear_pickup_observers(sdk):
     return gear_pickup_observers_live()
 
 
+def vacuum_gear_move_allowed(actor_id,native):
+    """Gear only: never relocate during a collection/calibration receipt or retry an attempted item."""
+    collector=_automation_leases.get('gear_pickup')
+    if collector is None:return True
+    try:
+        if collector.fault or collector.busy or collector.pending_receipt is not None:return False
+        cal=collector.calibrator
+        if cal.calibration_in_flight():return False
+        return (actor_id not in collector.attempted_actors
+                and (native is None or all(n[0]!=native[0] for n in collector.attempted_items)))
+    except Exception:return False
+
+
+def vacuum_collection_contending():
+    vacuum=_automation_leases.get('vacuum')
+    if vacuum is None:return False
+    try:return vacuum.busy is not False or vacuum.fault is not False
+    except Exception:return True
+
+
+def vacuum_pickup_ready(actor_id):
+    vacuum=_automation_leases.get('vacuum')
+    if vacuum is None:return True
+    try:
+        if vacuum.busy or vacuum.fault:return False
+        moved=vacuum.gear_move_times.get(actor_id)
+        return moved is None or time.monotonic()-moved>=.25
+    except Exception:return False
+
+
 def make_automation_lane(kind, session):
     if kind==CATEGORY_LANE:
         option=NATIVE_RATE_OPTIONS['categories']
@@ -3114,14 +3144,14 @@ def make_automation_lane(kind, session):
             classify,
             category_of, pickup_color, dist_fn, time.monotonic, threading.get_ident, report_live,
             lambda: AUTOMATION_OPTIONS['gear_pickup'].value is True and automation_permitted() and gear_pickup_observers_live(),
-            vacuum_contending=lambda: 'vacuum' in _automation_leases and VACUUM_PREFS['gear'].value is True,
+            vacuum_contending=vacuum_collection_contending, pickup_ready=vacuum_pickup_ready,
             radius=radius, high_only=VACUUM_HIGH_PREF.value is True,
         )
     if kind == 'vacuum':
         from .loot_vacuum import Vacuum, lazy_ammo_reader, flesh_need_reader
         categories = tuple(k for k,o in VACUUM_PREFS.items() if o.value is True)
         radius = normalize(VACUUM_RADIUS_PREF,VACUUM_RADIUS_PREF.value)
-        return Vacuum(context,sdk.unreal.WeakPointer,sdk.find_all,sdk.make_struct,time.monotonic,threading.get_ident,report_live,categories,radius,continuous=True,high_gear_only=VACUUM_HIGH_PREF.value is True,ammo_reader=lazy_ammo_reader(sdk,loot_bound),health_reader=flesh_need_reader(sdk))
+        return Vacuum(context,sdk.unreal.WeakPointer,sdk.find_all,sdk.make_struct,time.monotonic,threading.get_ident,report_live,categories,radius,continuous=True,high_gear_only=VACUUM_HIGH_PREF.value is True,ammo_reader=lazy_ammo_reader(sdk,loot_bound),health_reader=flesh_need_reader(sdk),gear_move_allowed=vacuum_gear_move_allowed)
     if kind in ('health','shield'):
         from .health_pulse import Pulse, bind, SPECS
         functions = [f for f in sdk.find_all('Function',exact=False) if str(f.Name) in SPECS]
