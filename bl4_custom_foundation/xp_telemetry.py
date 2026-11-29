@@ -1,0 +1,77 @@
+"""Source-only read observer; a verified FSName decoder is required at the boundary.
+Historical FPlayerExperienceState uses ExperienceId, not ExperienceName.
+Positive deltas are observations, not proof of earned combat or mission XP.
+"""
+from collections import deque
+import math
+import re
+from .gameplay_fields import identity
+from .weapon_rates import prop
+
+ENTRY='/Script/OakGame.PlayerExperienceState'
+PLAYER='/Script/OakGame.OakPlayerState'
+MAX_TRACKS=16
+UINT64=(1<<64)-1
+
+def token_text(value):
+    if type(value) is not str or not re.fullmatch(r'[A-Za-z0-9_./:-]{1,256}',value) or value.casefold() in ('none','null'):
+        raise ValueError('invalid decoded token')
+    return value
+
+def snapshot_experience_tracks(ps, decode_id):
+    if ps.Class._path_name()!=PLAYER or 'Default__' in ps._path_name():
+        raise ValueError('exact PlayerState required')
+    d=prop(ps.Class,'ExperienceState','ZArrayProperty').Inner
+    if type(d).__name__!='ZStructProperty' or d.Struct._path_name()!=ENTRY:
+        raise ValueError('unexpected ExperienceState schema')
+    arr=ps.ExperienceState; count=len(arr)
+    if not 0<count<=MAX_TRACKS:raise ValueError('invalid track count')
+    rows={}
+    for item in arr:
+        if len(rows)>=count or identity(item._type)!=identity(d.Struct):raise ValueError('track array changed')
+        desc=prop(item._type,'ExperienceId','ZStructProperty')
+        if not desc.Struct._path_name().endswith('.SName') or identity(item.ExperienceId._type)!=identity(desc.Struct):raise ValueError('expected typed FSName wrapper')
+        name=token_text(decode_id(item.ExperienceId)); key=name.casefold()
+        if key in rows:raise ValueError('duplicate XP track')
+        for field,kind in (('ExperienceLevel','ZIntProperty'),('ExperiencePoints','ZUInt64Property'),('bIsUnlocked','ZBoolProperty')):prop(item._type,field,kind)
+        level,points,unlocked=item.ExperienceLevel,item.ExperiencePoints,item.bIsUnlocked
+        if type(level) is not int or not 0<=level<=0x7fffffff or type(points) is not int or not 0<=points<=UINT64 or type(unlocked) is not bool:raise ValueError('invalid XP values')
+        rows[key]=(name,level,points,unlocked)
+    if len(arr)!=count or len(rows)!=count:raise ValueError('XP array changed')
+    return tuple(rows[k] for k in sorted(rows))
+
+class XpTelemetryObserver:
+    def __init__(self,weak,decode_id,*,max_events=64):
+        if type(max_events) is not int or not 1<=max_events<=64:raise ValueError('invalid event limit')
+        self.weak,self.decode_id=weak,decode_id;self._events=deque(maxlen=max_events);self.reset()
+    @property
+    def active(self):return self._last is not None
+    @property
+    def events(self):return tuple(self._events)
+    def reset(self):
+        self._last=None;self._scope=None;self._refs=None;self._time=None;self._events.clear()
+    def _snapshot(self,context):
+        pc,pawn,world,ok=context()
+        if ok is not True:raise ValueError('ineligible scope')
+        ps=pc.PlayerState; objs=(pc,pawn,world,ps); ids=tuple(identity(o) for o in objs)
+        rows=snapshot_experience_tracks(ps,self.decode_id)
+        pc2,pawn2,world2,ok=context()
+        if ok is not True or ids!=tuple(identity(o) for o in (pc2,pawn2,world2,pc2.PlayerState)):raise ValueError('scope changed')
+        return objs,ids,rows
+    def arm(self,context,now):
+        self.reset()
+        if type(now) not in (int,float) or not math.isfinite(now):raise ValueError('invalid timestamp')
+        objs,self._scope,rows=self._snapshot(context);self._refs=tuple(self.weak(o) for o in objs);self._last=rows;self._time=now
+        return rows
+    def poll(self,context,now):
+        if not self.active:return ()
+        try:
+            if type(now) not in (int,float) or not math.isfinite(now) or now<self._time:raise ValueError('invalid time')
+            _,ids,rows=self._snapshot(context)
+            if ids!=self._scope or any(r() is None or identity(r())!=i for r,i in zip(self._refs,ids,strict=True)):raise ValueError('scope lost')
+            old={n:(l,p,u) for n,l,p,u in self._last}; new={n:(l,p,u) for n,l,p,u in rows}
+            if old.keys()!=new.keys() or any(new[n][2]!=old[n][2] or new[n][0]<old[n][0] or new[n][1]<old[n][1] for n in old):raise ValueError('track discontinuity')
+            result=tuple((now,n,l-old[n][0],p-old[n][1]) for n,l,p,u in rows if u and p>old[n][1])
+            self._last=rows;self._time=now;self._events.extend(result);return result
+        except Exception:
+            self.reset();return ()

@@ -561,7 +561,7 @@ def draw():
     if _category == 0 and not compact:
         ui.text_wrapped('Damage slider uses equipped ordinary gun fire behavior by default, or the explicitly selected actor formula backend. Separate isolated native gun test uses the same selection (formula-witnessed actor entry first, removable weapon attribute fallback). Elemental and incoming modifiers are separate; hit effects unverified.')
     if _category == 1 and not compact:
-        ui.text_wrapped('Pickup cash: continuous formula-witnessed toggle or isolated 30-second trial. Eridium: isolated trial only. XP experiment failed; XP controls are preview only. Use a backup character; earned rewards are not reversed.')
+        ui.text_wrapped('Pickup cash: continuous formula-witnessed toggle or isolated 30-second trial. Eridium: isolated formula-witnessed trial only; actual award unverified. XP experiment failed; XP controls are preview only. Use a backup character; earned rewards are not reversed.')
         ui.text_wrapped(_reward_summary)
         if ui.button('Run read-only reward compatibility check'):
             inspect_attribute_compatibility()
@@ -1401,7 +1401,7 @@ def begin_blackboard_reward(key, selection):
     global _health_pulse
     if key == FAILED_XP_KEY:
         raise ValueError(FAILED_XP_REASON)
-    from .blackboard_rewards import Binding, Trial, GunFormulaBinding, GunFormulaTrial, CashFormulaBinding, CashFormulaTrial, CashPrimaryBinding, CashPrimaryTrial, choose_cash_trial, MeleeBinding, MeleeTrial, SPECS, DEF
+    from .blackboard_rewards import Binding, Trial, EridiumFormulaBinding, EridiumFormulaTrial, GunFormulaBinding, GunFormulaTrial, CashFormulaBinding, CashFormulaTrial, CashPrimaryBinding, CashPrimaryTrial, choose_cash_trial, MeleeBinding, MeleeTrial, SPECS, DEF
     if key not in REWARD_KEYS | {MELEE_TRIAL_KEY,GUN_TRIAL_KEY,RELOAD_TRIAL_KEY,FIRE_RATE_TRIAL_KEY} or health_fault() or health_active() or (_controller is not None and (_controller.records or _controller.fault)) or _automation_leases:
         raise ValueError('restore existing features before isolated reward trial')
     sdk=sys.modules['unrealsdk'];u=sdk.unreal
@@ -1440,8 +1440,8 @@ def begin_blackboard_reward(key, selection):
             return make_trial(native,*args,selection)
         _health_pulse=choose_gun_trial(primary,fallback,report_live)
         return
-    binding=(CashPrimaryBinding if key=='progress_money' else Binding)(fs,loot_bound,sdk.make_struct,u.FGbxDefPtr,defs[0],u.WrappedStruct)
-    _health_pulse=(CashPrimaryTrial if key=='progress_money' else Trial)(key,selection,binding,*args)
+    binding=(CashPrimaryBinding if key=='progress_money' else EridiumFormulaBinding if key=='progress_eridium' else Binding)(fs,loot_bound,sdk.make_struct,u.FGbxDefPtr,defs[0],u.WrappedStruct)
+    _health_pulse=(CashPrimaryTrial if key=='progress_money' else EridiumFormulaTrial if key=='progress_eridium' else Trial)(key,selection,binding,*args)
     if key=='progress_money':
         def alternative():
             native=CashFormulaBinding(fs,loot_bound,sdk.make_struct,u.FGbxDefPtr,defs[0],u.WrappedStruct)

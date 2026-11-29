@@ -599,3 +599,56 @@ class GunFormulaTrial(GunTrial):
 
 class SessionGunTrial(SessionCashMixin,GunFormulaTrial):
     """Same reversible actor entry; explicit opt-in backend, no extra damage slider."""
+
+class EridiumFormulaBinding(Binding):
+    """Exact existing expression resolver readbacks, never an award invocation."""
+    targets={'progress_eridium':TARGETS['progress_eridium']}
+    def formula(self,pawn):
+        from .eridium_consumer import ERIDIUM_EXPR,CASH_EXPR,CASH_ATTR
+        keys=[];values=[]
+        for name in (ERIDIUM_EXPR,CASH_EXPR):
+            d=self.def_type(name,self.def_struct,True)
+            if type(d) is not self.def_type or d._name!=name or identity(d._type)!=identity(self.def_struct):raise ValueError('exact currency expression unavailable')
+            for k in ('Context','Value'):prop(d._type,k,'ZGbxInlineStructProperty')
+            c,v=d.Context,d.Value
+            if c._type._path_name()!=ENGINE+'ActorContextResolver' or v._type._path_name()!=ENGINE+'GbxExpressionValueResolver':raise ValueError('currency expression resolver mismatch')
+            e=struct(v,'Expression',ENGINE+'GbxAttributeExpression')
+            keys.append((identity(d),identity(c._type),identity(v._type),identity(e._type)))
+            values.append(self.calls['GetValueOfAttribute'](name,pawn,-123456.))
+        cash=self.calls['GetValueOfAttribute'](CASH_ATTR,pawn,-123456.)
+        return tuple(keys),values[0],cash,values[1]
+
+class EridiumFormulaTrial(Trial):
+    """Existing bounded entry trial; independent formula readback, not pickup proof."""
+    targets=EridiumFormulaBinding.targets
+    outcome='Eridium expression readback checked; actual pickup consumer and award unverified'
+    armed_note='Eridium expression and cash-isolation witness required; earned rewards are not reversed'
+    def observe(self):
+        s=super().observe()
+        # Do not prevent original-entry cleanup if a read-only formula becomes
+        # unavailable after dispatch. matches() refuses the missing witness.
+        try:w=self.binding.formula(s[0][1])
+        except Exception:w=None
+        return (*s[:7],w)
+    def formula_matches(self,w,v,baseline=None):
+        from .eridium_consumer import validate_eridium_formula_witness
+        if w is None:return False
+        try:
+            key,e,c,ce=w
+            if baseline is not None and key!=baseline[0]:return False
+            validate_eridium_formula_witness(v,e,c if baseline is None else baseline[2],c,ce if baseline is None else baseline[3],ce)
+            return True
+        except (TypeError,ValueError):return False
+    def begin(self):
+        if self.record or self.fault or self.phase!='idle':return False
+        try:
+            s=self.stable()
+            if not self.formula_matches(s[7],s[3]):raise ValueError('Eridium formula or cash-isolation baseline unavailable')
+            self.formula_base=s[7]
+            # Superclass re-reads the baseline; validate the same witness in
+            # matches before any native write, not an assumed consumer.
+            return super().begin()
+        except Exception as exc:
+            self.report('HOLD: '+str(exc)[:140]);return False
+    def matches(self,s,v,fp):
+        return self.primary_matches(s,v,fp) and self.formula_matches(s[7],v,self.formula_base)

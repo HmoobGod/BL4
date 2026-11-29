@@ -85,5 +85,8 @@ def report_lines(rows):
     lines = ['Player luck categories (read-only; not world rarity weights):']
     for name, kind, modifier, value, base in rows:
         lines.append(f'Category={name}; CategoryType={kind}; ModifierType={modifier}; Value={value!r}; BaseValue={base!r}')
+    from .luck_category_expansion import classify_luck_category_rows
+    classified=classify_luck_category_rows(dict(zip(('name','category_type','modifier_type','value','base_value'),row,strict=True)) for row in rows)
+    lines.append('Read-only scale candidates (NOT activation permission): '+(', '.join(classified['scale_candidates']) or 'none'))
     lines.append('No target selected by this report. Gear luck has isolated and opt-in continuous experimental modes; other categories remain preview only. Native drop outcomes and restoration remain unverified.')
     return lines

@@ -199,10 +199,14 @@ class NativeBinding:
         if len(fields)!=1 or type(fields[0]).__name__!='ZStructProperty' or fields[0].ArrayDim!=5 or fields[0].Struct._path_name()!='/Script/GbxCore.ParsedPropertyPathElement':
             raise ValueError('unexpected native parsed property schema')
         if str(parsed.PropertyPath)!=field or type(parsed.ParsedPathLength) is not int or parsed.ParsedPathLength!=1:
-            raise ValueError('native path is not the exact rate property')
+            raise ValueError('native path is not the exact rate property: '+str(parsed.PropertyPath)[:80])
         element=parsed.ParsedPath[0]
         if identity(element._type)!=identity(fields[0].Struct):raise ValueError('native parsed element mismatch')
         prop(element._type,'PropertyName','ZNameProperty');prop(element._type,'bUsesArrayIndex','ZBoolProperty')
+        if mode=='duration':
+            from .skill_rate_compat import diagnose_duration_parsed_path
+            allowed,reason,_=diagnose_duration_parsed_path((str(element.PropertyName),),v.PropertySupportsModifierRemoval)
+            if not allowed:raise ValueError(reason)
         if str(element.PropertyName)!=field or element.bUsesArrayIndex is not False:raise ValueError('native parsed path disagrees with rate property')
         return d,(identity(d),identity(d._type),identity(c._type),identity(v._type),field,context_key)
 
