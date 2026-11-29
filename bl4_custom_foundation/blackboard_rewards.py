@@ -696,7 +696,7 @@ class CategoryDamageTrial(GunFormulaTrial):
     armed_note='existing local damage entry and category expressions witnessed; linked effects possible'
 
     def peer_names(self):
-        return tuple(n for n in (*TARGETS.values(),GUN_KEY,*GUN_PEERS,MELEE_KEY)
+        return tuple(n for n in (*TARGETS.values(),CASH_GENERIC,GUN_KEY,*GUN_PEERS,MELEE_KEY)
                      if n!=self.name)
 
     def observe(self):

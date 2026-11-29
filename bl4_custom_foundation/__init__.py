@@ -756,7 +756,7 @@ def draw():
                 flag=NATIVE_AUTO_OPTIONS['native_rate_cash']
                 draw_feature_toggle(ui,flag)
                 ui.text(_automation_status.get('native_rate_cash','Waiting for eligible session') if feature_enabled(flag) else 'Off / restoring' if 'native_rate_cash' in _automation_leases else 'Off')
-                ui.text_wrapped('Continuous pickup cash requires native formula agreement. Decoded Eridium pickup data also references the cash formula; currency isolation is unverified. Cash can coexist with actor gun damage after cash is active. Changing cash restores actor gun first; toggle it off/on to rearm after cash settles. Actual awards unverified.')
+                ui.text_wrapped('Continuous pickup cash requires native formula agreement. Decoded Eridium pickup data also references the cash formula; currency isolation is unverified. Cash can coexist with actor gun or paired category damage after cash is active. Changing cash restores dependent damage first; toggle it off/on to rearm after cash settles. Actual awards unverified.')
             if key == FAILED_XP_KEY:
                 ui.text_wrapped('Previous XP experiment did not increase earned XP; disabled pending a different mechanism.')
                 continue
@@ -792,7 +792,7 @@ def draw():
             category_flag=NATIVE_AUTO_OPTIONS['native_rate_categories']
             draw_feature_toggle(ui,category_flag)
             ui.text(_automation_status.get('native_rate_categories','Waiting') if feature_enabled(category_flag) else 'Off / restoring' if 'native_rate_categories' in _automation_leases else 'Off')
-            ui.text_wrapped('Continuous gadget and action-skill damage uses the existing Damage selection. Both entries must agree; cash, actor gun and melee native lanes take priority. Equipped gun field damage is separate. Toggle to rearm after an edit. Actual damage unverified.')
+            ui.text_wrapped('Continuous gadget and action-skill damage uses the existing Damage selection. Both entries must agree; Enable native cash first if desired; cash transitions restore these entries before cash. Actor gun and melee lanes still take priority. Equipped gun field damage is separate. Toggle to rearm after an edit. Actual damage unverified.')
             melee=native_rate_selection(ui,'melee')
             if melee!=1. and not health_fault() and not health_active() and auto_master.value is not True and ui.button('Test native melee attack damage (30 sec)'):
                 activate_feature(MELEE_TRIAL_KEY,melee)
@@ -2637,6 +2637,20 @@ def actor_gun_receipt_live():
     return lane is not None and getattr(lane,'record',None) is not None
 
 
+def cash_damage_dependents():
+    return tuple(k for k in (ACTOR_GUN_LANE,CATEGORY_LANE)
+                 if getattr(_automation_leases.get(k),'record',None) is not None)
+
+
+def cash_damage_receipt_live():
+    return bool(cash_damage_dependents())
+
+
+def stop_cash_damage_dependents():
+    for kind in cash_damage_dependents():
+        stop_automation_lane(kind,'cash transition; restore dependent damage first')
+
+
 def cash_settled_for_actor_gun():
     # Gun's peer snapshot includes the original primary cash entry. Capture
     # only after cash is stable, and never let cash intentionally change while
@@ -2657,10 +2671,10 @@ def native_rate_allowed(kind,selection):
         return False
     if mode=='categories':
         return (.5<=selection<=5. and selection!=1.
-                and not cash_session_requested() and not actor_gun_requested()
+                and cash_settled_for_actor_gun() and not actor_gun_requested()
                 and not (NATIVE_AUTO_OPTIONS[MELEE_LANE].value is True and normalize(NATIVE_RATE_OPTIONS['melee'],NATIVE_RATE_OPTIONS['melee'].value)!=1.)
-                and not any(k in _automation_leases for k in (CASH_LANE,ACTOR_GUN_LANE,MELEE_LANE)))
-    if mode in ('melee','gun_actor','cash') and CATEGORY_LANE in _automation_leases:
+                and not any(k in _automation_leases for k in (ACTOR_GUN_LANE,MELEE_LANE)))
+    if mode in ('melee','gun_actor') and CATEGORY_LANE in _automation_leases:
         return False
     if mode=='melee':
         return (.5<=selection<=5. and selection!=1.
@@ -2679,7 +2693,7 @@ def native_rate_allowed(kind,selection):
     if mode!='health' and selection<=1.:return False
     if mode=='cash':
         cash=_automation_leases.get(CASH_LANE)
-        return (MELEE_LANE not in _automation_leases and (not actor_gun_receipt_live() or
+        return (MELEE_LANE not in _automation_leases and (not cash_damage_receipt_live() or
                 (cash is not None and cash.record is not None and cash.phase=='active'
                  and cash.owned and not cash.fault and not cash.stop_requested)))
     if mode in ('vaultregen','vaultdelay','vaultdepleted','gear_luck'):return True
@@ -2758,11 +2772,15 @@ def make_session_categories(session,selection):
     fs=[f for f in sdk.find_all('Function',exact=False) if str(f.Name) in SPECS]
     def permitted():
         try:
-            return (_monitor_thread==threading.get_ident() and feature_enabled(NATIVE_AUTO_OPTIONS[CATEGORY_LANE])
-                    and native_rate_allowed(CATEGORY_LANE,selection) and automation_permitted())
+            if not (_monitor_thread==threading.get_ident() and feature_enabled(NATIVE_AUTO_OPTIONS[CATEGORY_LANE])
+                    and native_rate_allowed(CATEGORY_LANE,selection) and automation_permitted()):return False
+            cash=_automation_leases.get(CASH_LANE)
+            if cash is None or lane.phase not in ('idle','armed'):return True
+            return all(cooperating_cash_scope(child,cash) for child in lane.children)
         except Exception:return False
     binding=CategoryDamageBinding(fs,loot_bound,sdk.make_struct,u.FGbxDefPtr,defs[0],u.WrappedStruct)
-    return SessionCategoryDamage(selection,binding,lambda:current_session(session),u.WeakPointer,time.monotonic,threading.get_ident,report_live,permitted)
+    lane=SessionCategoryDamage(selection,binding,lambda:current_session(session),u.WeakPointer,time.monotonic,threading.get_ident,report_live,permitted)
+    return lane
 
 
 def make_session_melee(session,selection):
@@ -3034,8 +3052,8 @@ def automation_tick():
         paired_cash_wait=False
         cash=_automation_leases.get(CASH_LANE)
         if cash is not None:
-            cash.dependent_receipt_live=actor_gun_receipt_live
-        if (permitted and actor_gun_receipt_live() and cash is not None
+            cash.dependent_receipt_live=cash_damage_receipt_live
+        if (permitted and cash_damage_receipt_live() and cash is not None
                 and not cash.fault and not cash.stop_requested and cash.phase=='active'
                 and native_rate_allowed(CASH_LANE,cash.selection)):
             try:
@@ -3048,16 +3066,16 @@ def automation_tick():
         # Drain the gun first, because its peer witness includes cash. Keep
         # both original restore checks unchanged; a dependent gun must finish
         # its delayed verification before a planned cash restore may dispatch.
-        for kind in (ACTOR_GUN_LANE,*(k for k in NATIVE_AUTO_OPTIONS if k!=ACTOR_GUN_LANE)):
+        for kind in (ACTOR_GUN_LANE,CATEGORY_LANE,*(k for k in NATIVE_AUTO_OPTIONS if k not in (ACTOR_GUN_LANE,CATEGORY_LANE))):
             lease=_automation_leases.get(kind)
             if lease is None or lease.fault:continue
             if not permitted or lease.stop_requested or not native_rate_allowed(kind,lease.selection):
-                if kind==CASH_LANE and actor_gun_receipt_live():
-                    stop_automation_lane(ACTOR_GUN_LANE,'cash transition; restore gun first')
-                    if not lease.stop_requested:lease.stop('waiting for original gun restoration')
+                if kind==CASH_LANE and cash_damage_receipt_live():
+                    stop_cash_damage_dependents()
+                    if not lease.stop_requested:lease.stop('waiting for original damage restoration')
                     lease.next_selection=None
                     _automation_attempted.add(kind)
-                    _automation_status[kind]='Restoring actor gun first; then restore cash'
+                    _automation_status[kind]='Restoring dependent damage first; then restore cash'
                     continue
                 pending=lease.next_selection
                 if (not permitted or pending is None or not native_rate_allowed(kind,pending)
@@ -3142,8 +3160,8 @@ def automation_tick():
                     lease.update_adaptive_rate(normalize(SKILL_RATES[kind],SKILL_RATES[kind].value))
                 if kind != 'gear_pickup' or _backend is None or lease.pending_receipt is not None:
                     lease.tick(True)
-                if kind==CASH_LANE and actor_gun_receipt_live() and lease.stop_requested:
-                    stop_automation_lane(ACTOR_GUN_LANE,'cash transition; restore gun first')
+                if kind==CASH_LANE and cash_damage_receipt_live() and lease.stop_requested:
+                    stop_cash_damage_dependents()
                     if getattr(lease,'deferred_error',None) is not None:
                         request_stop('automation native fault pending ordered cleanup',immediate=False)
                     return  # no new automation after deferred failure/cleanup
