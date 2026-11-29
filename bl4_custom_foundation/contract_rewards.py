@@ -107,6 +107,8 @@ class ContractRewardTrial:
         if kind not in KINDS:
             raise ValueError('unknown contract reward kind')
         self.kind, self.selection = kind, selection_value(scale)
+        self.names = KINDS[kind]
+        self.hook_id = HOOK_ID
         self.binding, self.hooks, self.context, self.weak = binding, hooks, context, weak
         self.clock, self.thread, self.report, self.permission = clock, thread, report, permission
         self.record = None
@@ -133,7 +135,7 @@ class ContractRewardTrial:
         return objs, ids
 
     def _registered(self):
-        return all(self.hooks.has_hook(p, self.hooks.Type.PRE, HOOK_ID) is True for p in self.installed)
+        return all(self.hooks.has_hook(p, self.hooks.Type.PRE, self.hook_id) is True for p in self.installed)
 
     def begin(self):
         if self.used or self.record is not None or self.fault:
@@ -145,27 +147,27 @@ class ContractRewardTrial:
             objs, ids = self._scope()
             # Resolve all five distinct definitions, without calling calculators
             # or touching shared data. No generic name or tier fallback.
-            self.defs = {n:self.binding.definition(n) for n in KINDS[self.kind]}
+            self.defs = {n:self.binding.definition(n) for n in self.names}
             if len({k[0] for k in self.defs.values()}) != len(self.defs):
                 raise ValueError('aliased contract reward definitions')
             if self._scope()[1] != ids or not self.permission():
                 raise ValueError('local scope changed during contract preflight')
             paths = tuple(self.binding.apis)
-            if not paths or any(self.hooks.has_hook(p, self.hooks.Type.PRE, HOOK_ID) is not False for p in paths):
+            if not paths or any(self.hooks.has_hook(p, self.hooks.Type.PRE, self.hook_id) is not False for p in paths):
                 raise ValueError('contract hook identity unavailable')
             self.record = (tuple(self.weak(o) for o in objs), ids, self.thread(), self.clock()+30.)
             # Track every attempted registration for cleanup, including an
             # exception after insertion; callbacks remain inert until all pass.
             for path in paths:
                 self.installed.append(path)
-                result = self.hooks.add_hook(path, self.hooks.Type.PRE, HOOK_ID,
+                result = self.hooks.add_hook(path, self.hooks.Type.PRE, self.hook_id,
                                              lambda obj,args,ret,func,p=path:self.pre(p,obj,args,ret,func))
-                if result is not True or self.hooks.has_hook(path,self.hooks.Type.PRE,HOOK_ID) is not True:
+                if result is not True or self.hooks.has_hook(path,self.hooks.Type.PRE,self.hook_id) is not True:
                     raise ValueError('contract getter hook registration failed')
             if self._scope()[1] != ids or not self.permission() or not self._registered():
                 raise ValueError('contract hook admission changed')
             self.phase = 'active'
-            self.report('EXPERIMENT: contract '+self.kind+' calculation hook active for 30 seconds; native award consumer unverified.')
+            self.report('EXPERIMENT: '+('contract '+self.kind if self.hook_id==HOOK_ID else 'kill XP')+' calculation hook active for 30 seconds; native award consumer unverified.')
             return True
         except Exception as exc:
             self.report('HOLD: contract reward '+str(exc)[:120])
@@ -185,10 +187,10 @@ class ContractRewardTrial:
         failed = False
         for path in reversed(self.installed):
             try:
-                state = self.hooks.has_hook(path,self.hooks.Type.PRE,HOOK_ID)
+                state = self.hooks.has_hook(path,self.hooks.Type.PRE,self.hook_id)
                 if state is True:
-                    self.hooks.remove_hook(path,self.hooks.Type.PRE,HOOK_ID)
-                if self.hooks.has_hook(path,self.hooks.Type.PRE,HOOK_ID) is not False:
+                    self.hooks.remove_hook(path,self.hooks.Type.PRE,self.hook_id)
+                if self.hooks.has_hook(path,self.hooks.Type.PRE,self.hook_id) is not False:
                     failed = True
             except Exception:
                 failed = True
@@ -213,10 +215,19 @@ class ContractRewardTrial:
         except Exception:
             self._cleanup()
 
+    def owner_allowed(self, owner):
+        return owner is not None and identity(owner) == self.record[1][1]
+
+    def gate(self):
+        return True
+
+    def adjust(self, original, default, integer, func, name, owner):
+        return return_value(original, default, self.selection, integer)
+
     def pre(self, path, obj, args, ret, func):
         # Non-target getters bypass immediately; no session scan for normal
         # unrelated attribute calls. No mutation of hook args.
-        if self.record is None or self.phase != 'active' or self.stop_requested or self.busy or self.fault:
+        if self.record is None or self.phase != 'active' or self.stop_requested or self.busy or self.fault or not self.gate():
             return None
         try:
             name = args.AttributeDef
@@ -234,7 +245,7 @@ class ContractRewardTrial:
                 self.stop('permission/deadline')
                 return None
             owner, default = args.ContextSource, args.DefaultValue
-            if owner is None or identity(owner) != self.record[1][1]:
+            if not self.owner_allowed(owner):
                 return None
             typ = int if integer else float
             if type(default) is not typ or not math.isfinite(default):
@@ -264,13 +275,13 @@ class ContractRewardTrial:
                 self._scope()
                 permitted = (not self.stop_requested and self.permission()
                              and self.clock() < self.record[3] and self._registered()
-                             and self.binding.definition(name) == self.defs[name])
+                             and self.binding.definition(name) == self.defs[name] and self.gate())
             except Exception:
                 permitted = False
             if not permitted:
                 self.stop('scope changed after getter')
                 return self.hooks.Block, original
-            result = return_value(original, default, self.selection, integer)
+            result = self.adjust(original, default, integer, func, name, owner)
             if result != original and math.isfinite(result):
                 self.count += 1
             return self.hooks.Block, result
@@ -284,3 +295,140 @@ class ContractRewardTrial:
             return None
         finally:
             self.busy = False
+
+
+KILL_PATH = '/Script/OakGame.OakExperienceStatics:AwardKillExperienceToParty'
+KILL_NAME = 'Att_CombatXP_Multiplier'
+KILL_HOOK = 'bl4_custom_kill_xp_event_r63'
+
+
+class KillXPBinding(ContractBinding):
+    def __init__(self, functions, def_type, def_struct):
+        super().__init__(functions, def_type, def_struct)
+        self.apis = {p:v for p,v in self.apis.items() if not v[2]}
+        fs = [f for f in functions if f._path_name() == KILL_PATH]
+        if len(fs) != 1 or not self.apis:
+            raise ValueError('exact kill award and float getter required')
+        f = fs[0]; ps = tuple(f._properties())
+        if (f.Outer._path_name() != KILL_PATH.rsplit(':',1)[0] or f.NumParams != 2
+                or tuple((str(p.Name),type(p).__name__,p.PropertyClass._path_name()) for p in ps) !=
+                    (('ContextActor','ZObjectProperty','/Script/Engine.Actor'),('OptionalKiller','ZObjectProperty','/Script/OakGame.OakPlayerController'))
+                or any(p.ArrayDim != 1 for p in ps)):
+            raise ValueError('kill award signature mismatch')
+        obj = f.Outer.ClassDefaultObject
+        if identity(obj.AwardKillExperienceToParty.func) != identity(f):
+            raise ValueError('kill award binding mismatch')
+        self.event_ids = identity(f), identity(obj)
+
+    def definition(self, name):
+        if name != KILL_NAME: raise ValueError('unsupported kill XP definition')
+        d = self.def_type(name,self.def_struct,True)
+        if type(d) is not self.def_type or d._name != name or identity(d._type) != identity(self.def_struct):
+            raise ValueError('unresolved combat XP definition')
+        for k in ('Context','Value'): prop(d._type,k,'ZGbxInlineStructProperty')
+        c,v=d.Context,d.Value
+        if c._type._path_name() != '/Script/GbxEngine.GbxBlackboardOwnerContextResolver' or v._type._path_name() != '/Script/GbxEngine.GbxBlackboardValueResolver':
+            raise ValueError('combat XP resolver mismatch')
+        entry=struct(v,'Variable','/Script/GbxEngine.GbxBlackboardEntryRef')
+        prop(entry._type,'Name','ZNameProperty')
+        if entry.Name != name: raise ValueError('combat XP variable mismatch')
+        return identity(d),identity(c._type),identity(v._type),identity(entry._type)
+
+
+class KillXPTrial(ContractRewardTrial):
+    """Only a matching original kill award's synchronous reflected getter.
+
+    Never invokes, blocks, or replays the award; never sets XP or enemy state.
+    Native internal calculation may bypass reflection entirely.
+    """
+    def __init__(self,scale,binding,hooks,context,weak,clock,thread,report,permission):
+        super().__init__('Experience',scale,binding,hooks,context,weak,clock,thread,report,permission)
+        self.names=(KILL_NAME,); self.hook_id=KILL_HOOK
+        self.event_hooks=[]; self.event=None
+
+    def _registered(self):
+        return super()._registered() and all(self.hooks.has_hook(KILL_PATH,k,KILL_HOOK) is True for k in self.event_hooks)
+
+    def begin(self):
+        if not super().begin(): return False
+        try:
+            kinds=(self.hooks.Type.POST_UNCONDITIONAL,self.hooks.Type.PRE)
+            if any(self.hooks.has_hook(KILL_PATH,k,KILL_HOOK) is not False for k in kinds):
+                raise ValueError('kill event hook identity unavailable')
+            for k,cb in zip(kinds,(self.event_post,self.event_pre),strict=True):
+                self.event_hooks.append(k)
+                if self.hooks.add_hook(KILL_PATH,k,KILL_HOOK,cb) is not True or not self._registered():
+                    raise ValueError('kill event registration failed')
+            self.report('EXPERIMENT: enemy XP calculation only inside native kill-award event; actual awards unverified.')
+            return True
+        except Exception:
+            self._cleanup();return False
+
+    def _cleanup(self):
+        self.event=None; self.stop_requested=True
+        for k in reversed(self.event_hooks):
+            try:
+                if self.hooks.has_hook(KILL_PATH,k,KILL_HOOK) is True:self.hooks.remove_hook(KILL_PATH,k,KILL_HOOK)
+                if self.hooks.has_hook(KILL_PATH,k,KILL_HOOK) is not False:self.fault=True
+            except Exception:self.fault=True
+        self.event_hooks.clear()
+        super()._cleanup()
+
+    def event_pre(self,obj,args,ret,func):
+        if self.phase!='active' or self.stop_requested or self.fault: return None
+        if self.event is not None:
+            self.event=None; self.stop('nested kill award');return None
+        try:
+            if self.thread()!=self.record[2] or not self.permission() or not self._registered() or self.clock()>=self.record[3]:
+                self.stop('kill scope expired');return None
+            if (func.func._path_name()!=KILL_PATH or (identity(func.func),identity(obj))!=self.binding.event_ids
+                    or ret is not self.hooks.Unset):return None
+            (pc,pawn,world,ps),ids=self._scope()
+            a=args.ContextActor;k=args.OptionalKiller
+            if k is None or identity(k)!=ids[0] or a is None or identity(a) in ids:return None
+            if (pc.Class._path_name()!='/Script/OakGame.OakPlayerController' or a.Class._path_name()!='/Script/OakGame.OakCharacter'
+                    or 'Default__' in a._path_name() or a.HasAuthority() is not True or getattr(a,'PlayerState',None) is not None):return None
+            from .loot_vacuum import level
+            if level(a)!=level(pawn):return None
+            health=struct(a,'HealthState','/Script/OakGame.OakCharacterHealthState')
+            prop(health._type,'bCurrentlyDead','ZBoolProperty')
+            if health.bCurrentlyDead is not True:return None
+            if self._scope()[1]!=ids or not self.permission():return None
+            self.event=(self.weak(a),identity(a),self.clock())
+        except Exception: self.event=None
+        return None
+
+    def event_post(self,obj,args,ret,func):
+        # Always close the gate. No award call is made by this mod.
+        self.event=None
+        return None
+
+    def gate(self):
+        if self.event is None:return False
+        try:
+            ref,token,when=self.event; a=ref()
+            return self.thread()==self.record[2] and 0<=self.clock()-when<=.25 and a is not None and identity(a)==token
+        except Exception:return False
+
+    def owner_allowed(self,owner):
+        return owner is not None and identity(owner) in self.record[1][:2]
+
+    def tick(self,permit=True):
+        if self.event is not None:
+            self.event=None; self.stop('missing synchronous kill award post')
+        super().tick(permit)
+
+    def adjust(self,original,default,integer,func,name,owner):
+        # A real 1x multiplier can equal the native fallback. A second pure
+        # read with a distinct sentinel establishes resolution, not an award.
+        if integer or not math.isfinite(original) or not 0<original<=100:return original
+        if original==default:
+            with self.hooks.prevent_hooking_direct_calls():
+                witness=func(name,owner,-123456.)
+            if type(witness) is not float or witness!=original:return original
+            try:
+                self._scope()
+                if not self.gate() or not self.permission() or self.stop_requested or not self._registered() or self.binding.definition(name)!=self.defs[name]:return original
+            except Exception:return original
+        target=original*self.selection
+        return float(target) if target<=100 else original

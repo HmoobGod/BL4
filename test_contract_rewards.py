@@ -145,3 +145,59 @@ class ContractRewardUI(SimpleF8):
         m=self.m;m._category=1;m._compact_view=True;m._PREVIEW_BY_KEY['progress_mission_xp'].value=2.;m._PREVIEW_BY_KEY['progress_eridium'].value=3.
         seen=[];m.activate_feature=lambda *args:seen.append(args)
         labels=self.render(clicks=['Test contract XP calculation (30 sec)']);self.assertIn('Test contract XP calculation (30 sec)',labels);self.assertIn('Test contract Eridium calculation (30 sec)',labels);self.assertEqual(seen,[('contract_reward_xp',2.)]);self.assertFalse(any('Test earned Enemy kill XP' in x for x in labels))
+
+class KillXPTests(unittest.TestCase):
+    def setUp(self):
+        self.f=ContractRewardTests();self.f.setUp();self.addCleanup(self.f.doCleanups)
+        f=self.f;C=f.C;self.C=C;f.hooks.Type.POST_UNCONDITIONAL='post'
+        f.pc.Class=t('OakPlayerController','/Script/OakGame.OakPlayerController')
+        f.pawn.Outer=Node(Class=t('Level','/Script/Engine.Level'))
+        h=t('OakCharacterHealthState','/Script/OakGame.OakCharacterHealthState',p('bCurrentlyDead','ZBoolProperty'))
+        self.enemy=Node(Class=t('OakCharacter','/Script/OakGame.OakCharacter',p('HealthState','ZStructProperty',Struct=h)),Outer=f.pawn.Outer,HasAuthority=lambda:True,HealthState=Node(_type=h,bCurrentlyDead=True))
+        self.event_obj=Node();outer=Node(Name=C.KILL_PATH.rsplit(':',1)[0],ClassDefaultObject=self.event_obj)
+        fn=Node(Name=C.KILL_PATH,Outer=outer,NumParams=2,_properties=lambda:[p('ContextActor','ZObjectProperty',PropertyClass=Node(Name='/Script/Engine.Actor')),p('OptionalKiller','ZObjectProperty',PropertyClass=Node(Name='/Script/OakGame.OakPlayerController'))])
+        def event(*args):self.fail('award must never be invoked')
+        event.func=fn;self.event_obj.AwardKillExperienceToParty=event;self.event_func=event;f.funcs.append(fn)
+        entry=t('GbxBlackboardEntryRef','/Script/GbxEngine.GbxBlackboardEntryRef',p('Name','ZNameProperty'))
+        val=t('GbxBlackboardValueResolver','/Script/GbxEngine.GbxBlackboardValueResolver',p('Variable','ZStructProperty',Struct=entry))
+        ctx=t('GbxBlackboardOwnerContextResolver','/Script/GbxEngine.GbxBlackboardOwnerContextResolver')
+        f.attr.definitions[C.KILL_NAME]=Node(Context=Node(_type=ctx),Value=Node(_type=val,Variable=Node(_type=entry,Name=C.KILL_NAME)))
+        f.binding=C.KillXPBinding(f.funcs,FGbxDefPtr,f.attr)
+    def lane(self):
+        f=self.f;return self.C.KillXPTrial(2.,f.binding,f.hooks,lambda:(f.pc,f.pawn,f.world,f.eligible),lambda o:lambda:o,lambda:f.now,lambda:f.tid,f.messages.append,lambda:f.allowed)
+    def start(self):
+        l=self.lane();self.assertTrue(l.begin(),self.f.messages);return l
+    def event(self,l,**kw):
+        f=self.f;return l.event_pre(kw.get('obj',self.event_obj),Node(ContextActor=kw.get('enemy',self.enemy),OptionalKiller=kw.get('killer',f.pc)),kw.get('ret',f.hooks.Unset),self.event_func)
+    def getter(self,l,**kw):return self.f.pre(l,name=self.C.KILL_NAME,**kw)
+    def post(self,l):return l.event_post(self.event_obj,None,None,self.event_func)
+    def test_native_event_only(self):
+        l=self.start();self.f.values[False]=1.5;self.assertIsNone(self.getter(l));self.assertIsNone(self.event(l));self.assertEqual(self.getter(l),(self.f.hooks.Block,3.));self.assertEqual(self.getter(l,owner=self.f.pc),(self.f.hooks.Block,3.));self.post(l);self.assertIsNone(self.getter(l));self.assertEqual(len(self.f.calls),2)
+    def test_default_value_native_witness(self):
+        l=self.start();self.f.values[False]=1.;self.event(l);self.assertEqual(self.getter(l,default=1.),(self.f.hooks.Block,2.));self.assertEqual(len(self.f.calls),2);self.assertEqual(self.f.calls[-1][1][-1],-123456.)
+    def test_default_witness_does_not_scale_fallback(self):
+        l=self.start();self.f.values[False]=1.;self.event(l);self.f.on_call=lambda:setattr(self.f,'values',{False:1. if len(self.f.calls)==1 else -123456.});self.assertEqual(self.getter(l,default=1.),(self.f.hooks.Block,1.));self.assertEqual(l.count,0)
+    def test_foreign_killer_or_actor(self):
+        l=self.start()
+        for args in ({'killer':Node()},{'killer':None},{'enemy':self.f.pawn},{'enemy':None},{'obj':Node()},{'ret':False}):
+            self.event(l,**args);self.assertIsNone(self.getter(l))
+        self.assertFalse(self.f.calls)
+    def test_living_foreign_level_or_player_actor(self):
+        l=self.start();self.enemy.HealthState.bCurrentlyDead=False;self.event(l);self.assertIsNone(self.getter(l));self.enemy.HealthState.bCurrentlyDead=True;self.enemy.PlayerState=Node();self.event(l);self.assertIsNone(self.getter(l));self.enemy.PlayerState=None;self.enemy.Outer=Node(Class=t('Level','/Script/Engine.Level'));self.event(l);self.assertIsNone(self.getter(l));self.assertFalse(self.f.calls)
+    def test_unrelated_attribute_and_integer_bypass(self):
+        l=self.start();self.event(l);self.assertIsNone(self.f.pre(l,name='calc_eridium_pickup'));self.assertIsNone(self.getter(l,integer=True));self.assertFalse(self.f.calls)
+    def test_nested_event_drains(self):
+        l=self.start();self.event(l);self.event(l);self.assertIsNone(self.getter(l));l.tick();self.assertFalse(self.f.hooks.entries)
+    def test_missing_post_drains(self):
+        l=self.start();self.event(l);self.f.now=.3;self.assertIsNone(self.getter(l));l.tick();self.assertFalse(self.f.hooks.entries)
+    def test_permission_change_during_calculation(self):
+        l=self.start();self.event(l);self.f.values[False]=1.5;self.f.on_call=lambda:setattr(self.f,'allowed',False);self.assertEqual(self.getter(l),(self.f.hooks.Block,1.5));l.tick();self.assertFalse(self.f.hooks.entries)
+    def test_stop_inerts_then_removes(self):
+        l=self.start();self.event(l);l.stop('off');self.assertIsNone(self.getter(l));l.tick();self.assertFalse(self.f.hooks.entries)
+    def test_event_registration_exception_drains(self):
+        l=self.lane();self.f.hooks.fail_on=self.C.KILL_PATH;self.assertFalse(l.begin());self.assertFalse(self.f.hooks.entries)
+    def test_wrong_signature_hold(self):
+        self.event_func.func.NumParams=3
+        with self.assertRaises(ValueError):self.C.KillXPBinding(self.f.funcs,FGbxDefPtr,self.f.attr)
+    def test_failed_old_route_stays_disabled(self):
+        m=self.f.base.m;seen=[];m.begin_contract_reward=lambda *args:seen.append(args);m.execute_activation(m.KILL_XP_EVENT_KEY,3.);self.assertEqual(seen,[('KillXP',3.)]);self.assertIn(m._PREVIEW_BY_KEY['progress_enemy_xp'],m._COMPACT_OPTIONS[1]);self.assertNotIn(m.KILL_XP_EVENT_KEY,m.REWARD_KEYS)
