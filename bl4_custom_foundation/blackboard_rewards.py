@@ -710,3 +710,125 @@ class CategoryDamageTrial(GunFormulaTrial):
                 and (baseline is None or self.formula_identity(w)==baseline)
                 and near(w[1],value-1.)
                 and all(near(result,peer+value-1.) for _,peer,result in w[2]))
+
+
+class _GroupedCategoryTrial(SessionCashMixin, CategoryDamageTrial):
+    """Only the group may coordinate these two separately witnessed entries."""
+    def peer_names(self):
+        owned = set(self.targets.values())
+        return tuple(n for n in super().peer_names() if n not in owned)
+
+
+class SessionCategoryDamage:
+    """Both native categories together; preflight both, drain both on any stop.
+
+    Each child retains its exact original entry, formula and delayed receipt.
+    No atomic native multi-entry setter exists: a failed second dispatch causes
+    immediate cleanup of the first on the same monitor callback where possible.
+    """
+    def __init__(self, scale, binding, context, weak, clock, thread, report, permission):
+        self.selection = scale
+        self.next_selection = None
+        self.report, self.permission = report, permission
+        self.children = tuple(_GroupedCategoryTrial(mode, scale, binding, context, weak, clock, thread, report, permission)
+                              for mode in CATEGORY_DAMAGE)
+        self.phase = 'idle'
+        self.stop_requested = self.busy = self.fault = self._failed = False
+
+    @property
+    def record(self):
+        return next((child.record for child in self.children if child.record is not None), None)
+
+    def rearm_verified(self, original, selection):
+        # Keep original session semantics; an explicit toggle re-arms after edit.
+        return False
+
+    def begin(self):
+        if self.phase != 'idle' or self.fault or self.stop_requested or self.record is not None:
+            return False
+        try:
+            if self.permission() is not True:
+                raise ValueError('permission ended')
+            for child in self.children:
+                if self.stop_requested or not child.begin():
+                    raise ValueError('both category expressions must be available')
+            a, b = self.children
+            if (a.record[1:3] != b.record[1:3] or a.board_key != b.board_key
+                    or a.base[0][0] == b.base[0][0] or a.base[1] != b.base[1]
+                    or a.base[5] != b.base[5]
+                    or self.stop_requested or self.permission() is not True):
+                raise ValueError('category entry scope or identity disagreement')
+            self.phase = 'armed'
+            return True
+        except Exception as exc:
+            self.stop('group admission failed')
+            self._drain()
+            self.report('HOLD: combined category damage '+str(exc)[:120])
+            return False
+
+    def stop(self, reason):
+        self.stop_requested = True
+        for child in self.children:
+            if child.record is not None:
+                child.stop(reason)
+
+    def _drain(self):
+        self.phase = 'verify'
+        for child in reversed(self.children):
+            if child.record is not None:
+                child.stop('combined category restore')
+                child.tick(False)
+            self._failed |= child.fault
+        if self.record is None:
+            self.fault = self._failed
+            self.phase = 'fault' if self.fault else 'done'
+            self.report('FAULT: combined category damage; exit game' if self.fault else 'EXPERIMENT: both category entries restored or never changed')
+
+    def tick(self, permitted):
+        if self.busy or self.record is None:
+            return
+        self.busy = True
+        try:
+            if not permitted or self.stop_requested or self.permission() is not True:
+                self.stop('combined category permission ended')
+                self._drain()
+                return
+            activating = self.phase == 'armed'
+            if activating:
+                # Check both receipts again before either setter is dispatched.
+                for child in self.children:
+                    observed = child.stable()
+                    if (not child.matches(observed,child.base[2],child.base[3])
+                            or observed[6] != child.base[5]):
+                        self.stop('combined category baseline changed before dispatch')
+                        self._drain()
+                        return
+            for child in self.children:
+                child.tick(True)
+                if (child.fault or child.phase != 'active' or self.stop_requested
+                        or self.permission() is not True):
+                    self._failed |= child.fault
+                    self.stop('combined category activation or ownership ended')
+                    self._drain()
+                    return
+            if activating:
+                # The second setter must not invalidate the first receipt.
+                for child in self.children:
+                    observed=child.stable()
+                    if (not child.matches(observed,child.target,child.target_fp)
+                            or observed[6]!=child.base[5]):
+                        self._failed=True
+                        self.stop('combined category post-dispatch witness changed')
+                        self._drain()
+                        return
+                if self.stop_requested or self.permission() is not True:
+                    self.stop('combined category permission ended after dispatch')
+                    self._drain()
+                    return
+            self.phase = 'active'
+        except Exception:
+            self._failed = self._failed or any(c.owned or c.fault for c in self.children)
+            self.stop('combined category unexpected failure')
+            self._drain()
+        finally:
+            self.busy = False

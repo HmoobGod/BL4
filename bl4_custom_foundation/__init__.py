@@ -131,9 +131,11 @@ NATIVE_RATE_OPTIONS['gear_luck'] = _PREVIEW_BY_KEY['overall_loot_luck']
 NATIVE_RATE_OPTIONS['cash'] = _PREVIEW_BY_KEY['progress_money']
 NATIVE_RATE_OPTIONS['melee'] = SliderOption('native_rate_selection_melee',1.,.5,5.,step=.1,is_integer=False,display_name='Melee attack damage (experimental)')
 NATIVE_AUTO_OPTIONS = {'native_rate_'+k: BoolOption('persistent_native_rate_'+k,False,display_name=('Enable native gear luck (experimental)' if k=='gear_luck' else 'Enable earned pickup cash (experimental)' if k=='cash' else 'Enable melee attack damage (experimental)' if k=='melee' else 'Enable native '+k+' rate (experimental)')) for k in NATIVE_RATE_OPTIONS}
+NATIVE_RATE_OPTIONS['categories'] = _PREVIEW_BY_KEY['damage']
+NATIVE_AUTO_OPTIONS['native_rate_categories'] = BoolOption('persistent_native_rate_categories',False,display_name='Enable gadget and action-skill damage (experimental)')
 NATIVE_RATE_OPTIONS.update({mode:_PREVIEW_BY_KEY[key] for mode,key in NATIVE_BACKEND_KEYS.items()})
 NATIVE_AUTO_OPTIONS.update({'native_rate_'+mode:AUTO_OPTIONS[key] for mode,key in NATIVE_BACKEND_KEYS.items()})
-ALL = PREVIEW + [o for k,o in NATIVE_AUTO_OPTIONS.items() if k.removeprefix('native_rate_') not in NATIVE_BACKEND_KEYS] + [o for k,o in NATIVE_RATE_OPTIONS.items() if k not in ('gear_luck','cash') and k not in NATIVE_BACKEND_KEYS] + [probe] + AUTO_SETTINGS + list(VACUUM_PREFS.values()) + [VACUUM_RADIUS_PREF, VACUUM_HIGH_PREF] + list(RECOVERY_RATES.values()) + list(SKILL_ADAPTIVE.values()) + list(SKILL_RATES.values()) + list(SKILL_FOLLOW.values()) + list(SKILL_NATIVE.values()) + [CROSSFIRE_GATE]
+ALL = PREVIEW + [o for k,o in NATIVE_AUTO_OPTIONS.items() if k.removeprefix('native_rate_') not in NATIVE_BACKEND_KEYS] + [o for k,o in NATIVE_RATE_OPTIONS.items() if k not in ('gear_luck','cash','categories') and k not in NATIVE_BACKEND_KEYS] + [probe] + AUTO_SETTINGS + list(VACUUM_PREFS.values()) + [VACUUM_RADIUS_PREF, VACUUM_HIGH_PREF] + list(RECOVERY_RATES.values()) + list(SKILL_ADAPTIVE.values()) + list(SKILL_RATES.values()) + list(SKILL_FOLLOW.values()) + list(SKILL_NATIVE.values()) + [CROSSFIRE_GATE]
 _auto_owned = False
 _auto_blocked = ''
 _auto_status = 'Not active; enable a feature.'
@@ -787,6 +789,10 @@ def draw():
                 ui.text_wrapped('Separate local gadget and action-skill damage entries use this Damage selection; one isolated test at a time. Entry scale is not necessarily final hit scale. Linked effects and native hits unverified.')
                 for damage_mode,label in (('native_gadget_damage','Test native gadget damage (30 sec)'),('native_action_skill_damage','Test native action skill damage (30 sec)')):
                     if ui.button(label):activate_feature(damage_mode,displayed_selection(o))
+            category_flag=NATIVE_AUTO_OPTIONS['native_rate_categories']
+            draw_feature_toggle(ui,category_flag)
+            ui.text(_automation_status.get('native_rate_categories','Waiting') if feature_enabled(category_flag) else 'Off / restoring' if 'native_rate_categories' in _automation_leases else 'Off')
+            ui.text_wrapped('Continuous gadget and action-skill damage uses the existing Damage selection. Both entries must agree; cash, actor gun and melee native lanes take priority. Equipped gun field damage is separate. Toggle to rearm after an edit. Actual damage unverified.')
             melee=native_rate_selection(ui,'melee')
             if melee!=1. and not health_fault() and not health_active() and auto_master.value is not True and ui.button('Test native melee attack damage (30 sec)'):
                 activate_feature(MELEE_TRIAL_KEY,melee)
@@ -2612,6 +2618,7 @@ def ensure_crossfire_events():
 CASH_LANE = 'native_rate_cash'
 ACTOR_GUN_LANE = 'native_rate_gun_actor'
 MELEE_LANE = 'native_rate_melee'
+CATEGORY_LANE = 'native_rate_categories'
 
 
 def actor_gun_requested():
@@ -2647,6 +2654,13 @@ def native_rate_allowed(kind,selection):
     option=NATIVE_RATE_OPTIONS[mode]
     # Preserve an active committed setting while its draft is waiting to save.
     if NATIVE_AUTO_OPTIONS[kind].value is not True or normalize(option,option.value)!=selection:
+        return False
+    if mode=='categories':
+        return (.5<=selection<=5. and selection!=1.
+                and not cash_session_requested() and not actor_gun_requested()
+                and not (NATIVE_AUTO_OPTIONS[MELEE_LANE].value is True and normalize(NATIVE_RATE_OPTIONS['melee'],NATIVE_RATE_OPTIONS['melee'].value)!=1.)
+                and not any(k in _automation_leases for k in (CASH_LANE,ACTOR_GUN_LANE,MELEE_LANE)))
+    if mode in ('melee','gun_actor','cash') and CATEGORY_LANE in _automation_leases:
         return False
     if mode=='melee':
         return (.5<=selection<=5. and selection!=1.
@@ -2734,6 +2748,21 @@ def make_session_gun(session,selection):
     binding=GunFormulaBinding(fs,loot_bound,sdk.make_struct,u.FGbxDefPtr,defs[0],u.WrappedStruct)
     lane=SessionGunTrial(GUN_MODE,selection,binding,lambda:current_session(session),u.WeakPointer,time.monotonic,threading.get_ident,report_live,permitted)
     return lane
+
+
+def make_session_categories(session,selection):
+    from .blackboard_rewards import CategoryDamageBinding,SessionCategoryDamage,SPECS,DEF
+    sdk=sys.modules['unrealsdk'];u=sdk.unreal
+    defs=[d for d in sdk.find_all('ScriptStruct',exact=False) if d._path_name()==DEF]
+    if len(defs)!=1:raise ValueError('native category definition struct unavailable')
+    fs=[f for f in sdk.find_all('Function',exact=False) if str(f.Name) in SPECS]
+    def permitted():
+        try:
+            return (_monitor_thread==threading.get_ident() and feature_enabled(NATIVE_AUTO_OPTIONS[CATEGORY_LANE])
+                    and native_rate_allowed(CATEGORY_LANE,selection) and automation_permitted())
+        except Exception:return False
+    binding=CategoryDamageBinding(fs,loot_bound,sdk.make_struct,u.FGbxDefPtr,defs[0],u.WrappedStruct)
+    return SessionCategoryDamage(selection,binding,lambda:current_session(session),u.WeakPointer,time.monotonic,threading.get_ident,report_live,permitted)
 
 
 def make_session_melee(session,selection):
@@ -2859,6 +2888,9 @@ def ensure_gear_pickup_observers(sdk):
 
 
 def make_automation_lane(kind, session):
+    if kind==CATEGORY_LANE:
+        option=NATIVE_RATE_OPTIONS['categories']
+        return make_session_categories(session,normalize(option,option.value))
     if kind==MELEE_LANE:
         option=NATIVE_RATE_OPTIONS['melee']
         return make_session_melee(session,normalize(option,option.value))
@@ -3184,7 +3216,7 @@ options = [ButtonOption('open_menu', display_name='Open Graphical Menu', on_pres
            ButtonOption('inspect_rewards', display_name='Inspect Reward Members (Read Only)', on_press=inspect_reward_members),
            ButtonOption('inspect_attribute_api', display_name='Attribute Compatibility Report (Read Only)', on_press=inspect_attribute_compatibility), probe]
 options += [NestedOption('persistent', AUTO_SETTINGS, display_name='Saved gameplay settings (use F8)'), NestedOption('vacuum_preferences', [*VACUUM_PREFS.values(), VACUUM_RADIUS_PREF, VACUUM_HIGH_PREF], display_name='Saved vacuum preferences (no startup activation)')]
-options += [NestedOption('native_rate_options', [*(o for k,o in NATIVE_RATE_OPTIONS.items() if k not in ('gear_luck','cash') and k not in NATIVE_BACKEND_KEYS),*(o for k,o in NATIVE_AUTO_OPTIONS.items() if k.removeprefix('native_rate_') not in NATIVE_BACKEND_KEYS)], display_name='Native rate selections and persistent opt-in (experimental)')]
+options += [NestedOption('native_rate_options', [*(o for k,o in NATIVE_RATE_OPTIONS.items() if k not in ('gear_luck','cash','categories') and k not in NATIVE_BACKEND_KEYS),*(o for k,o in NATIVE_AUTO_OPTIONS.items() if k.removeprefix('native_rate_') not in NATIVE_BACKEND_KEYS)], display_name='Native rate selections and persistent opt-in (experimental)')]
 options += [NestedOption('recovery_rates', list(RECOVERY_RATES.values()), display_name='Recovery pulse rates (experimental)'), NestedOption('adaptive_skill', [*SKILL_ADAPTIVE.values(),*SKILL_RATES.values(),*SKILL_FOLLOW.values(),*SKILL_NATIVE.values(),CROSSFIRE_GATE], display_name='Adaptive skill assist (experimental)')]
 options += [NestedOption(key, items, display_name=name, description=DESCRIPTION)
             for key, name, items in CATEGORIES if key != 'menu']
