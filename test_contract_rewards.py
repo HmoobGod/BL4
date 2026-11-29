@@ -361,3 +361,69 @@ class IndependentCurrencyUI(SimpleF8):
         m=self.m;m._category=1;m._compact_view=True;m._PREVIEW_BY_KEY['progress_money'].value=2.;m._PREVIEW_BY_KEY['progress_eridium'].value=5.
         seen=[];m.activate_feature=lambda *a:seen.append(a)
         labels=self.render(clicks=['Test independent cash and Eridium pickups (30 sec)']);self.assertIn('Test independent cash and Eridium pickups (30 sec)',labels);self.assertIn('Test native Eridium pickup calculation (30 sec)',labels);self.assertEqual(seen,[(m.INDEPENDENT_CURRENCY_KEY,(2.,5.))])
+
+class DifficultyXPTests(unittest.TestCase):
+    def setUp(self):
+        from enum import IntEnum
+        self.k=KillXPTests();self.k.setUp();self.addCleanup(self.k.doCleanups)
+        f=self.f=self.k.f;C=self.C=f.C
+        class ValueType(IntEnum):Float=3;Int=2
+        self.value_type=ValueType
+        self.ctx=t('GbxPlayerControllerContextResolver',C.DIFFICULTY_CONTEXT)
+        self.val=t('PlayerDifficultyDataTableValueResolver',C.DIFFICULTY_VALUE,
+                   p('bUseWorldDifficulty','ZBoolProperty'),p('BalanceTableColumn','ZNameProperty'),
+                   p('ResolvedType','ZEnumProperty',Enum=Node(Name='/Script/GbxCore.EGbxType')))
+        self.d=Node(Context=Node(_type=self.ctx),Value=Node(_type=self.val,bUseWorldDifficulty=False,BalanceTableColumn='CombatExperience',ResolvedType=ValueType.Float))
+        f.attr.definitions[C.DIFFICULTY_XP_NAME]=self.d
+        f.binding=C.DifficultyXPBinding(f.funcs,FGbxDefPtr,f.attr)
+        self.raw=0.;self.effective=1.;self.fallback=False;self.on_read=None
+        old=f.obj.GetValueOfAttribute
+        def bound(name,owner,default):
+            self.assertTrue(f.hooks.bypassing)
+            f.calls.append((False,(name,owner,default)))
+            if self.on_read:self.on_read(name)
+            if name==C.KILL_NAME:return self.effective
+            return default if self.fallback else self.raw
+        bound.func=old.func;f.obj.GetValueOfAttribute=bound
+    def lane(self):
+        f=self.f;return self.C.DifficultyXPTrial(2.,f.binding,f.hooks,lambda:(f.pc,f.pawn,f.world,f.eligible),lambda o:lambda:o,lambda:f.now,lambda:f.tid,f.messages.append,lambda:f.allowed)
+    def start(self):
+        l=self.lane();self.assertTrue(l.begin(),self.f.messages);self.addCleanup(l.stop,'test end');return l
+    def getter(self,l,**kw):return self.f.pre(l,name=self.C.DIFFICULTY_XP_NAME,**kw)
+    def test_zero_raw_bonus_with_native_witness(self):
+        l=self.start();self.assertIsNone(self.getter(l));self.k.event(l)
+        self.assertEqual(self.getter(l),(self.f.hooks.Block,1.));self.assertEqual(l.count,1)
+        self.assertEqual([a[0] for _,a in self.f.calls],[self.C.DIFFICULTY_XP_NAME,self.C.DIFFICULTY_XP_NAME,self.C.KILL_NAME]);self.k.post(l);self.assertIsNone(self.getter(l))
+    def test_positive_bonus_witness(self):
+        self.raw=.25;self.effective=1.25;l=self.start();self.k.event(l)
+        self.assertEqual(self.getter(l),(self.f.hooks.Block,1.5));self.assertEqual(len(self.f.calls),2)
+    def test_no_blackboard_override_or_other_currency(self):
+        l=self.start();self.k.event(l)
+        for n in (self.C.KILL_NAME,'Att_PlayerDifficulty_Cash_Multiplier','Att_PlayerDifficulty_Eridium_Multiplier'):
+            self.assertIsNone(self.f.pre(l,name=n))
+        self.assertFalse(self.f.calls)
+    def test_mismatching_effective_returns_native(self):
+        self.raw=.25;self.effective=1.;l=self.start();self.k.event(l)
+        self.assertEqual(self.getter(l),(self.f.hooks.Block,.25));self.assertEqual(l.count,0)
+    def test_negative_or_large_raw_preserved(self):
+        l=self.start();self.k.event(l)
+        for n in (-.5,10.,float('inf')):
+            self.raw=n;self.assertEqual(self.getter(l),(self.f.hooks.Block,n))
+        self.assertEqual(l.count,0)
+    def test_native_fallback_not_transformed(self):
+        self.fallback=True;l=self.start();self.k.event(l)
+        self.assertEqual(self.getter(l),(self.f.hooks.Block,0.));self.assertEqual(l.count,0)
+    def test_wrong_column_and_world_context_refused(self):
+        for member,wrong in (('BalanceTableColumn','Cash'),('bUseWorldDifficulty',True),('ResolvedType',self.value_type.Int)):
+            old=getattr(self.d.Value,member);setattr(self.d.Value,member,wrong);self.assertFalse(self.lane().begin());self.assertFalse(self.f.hooks.entries);setattr(self.d.Value,member,old)
+    def test_foreign_or_missing_event_refused(self):
+        l=self.start();self.k.event(l,killer=Node());self.assertIsNone(self.getter(l));self.k.event(l);self.assertIsNone(self.getter(l,owner=Node()));self.assertFalse(self.f.calls)
+    def test_scope_lost_during_effective_witness(self):
+        l=self.start();self.k.event(l);self.on_read=lambda n:setattr(self.f,'allowed',False) if n==self.C.KILL_NAME else None
+        self.assertEqual(self.getter(l),(self.f.hooks.Block,0.));self.assertEqual(l.count,0);self.k.post(l);l.tick();self.assertFalse(self.f.hooks.entries)
+    def test_effective_definition_drift_refused(self):
+        l=self.start();self.k.event(l);old=self.f.attr.definitions[self.C.KILL_NAME];self.f.attr.definitions[self.C.KILL_NAME]=Node(**vars(old));self.assertIsNone(self.getter(l));self.assertFalse(self.f.calls)
+    def test_integer_bypass(self):
+        l=self.start();self.k.event(l);self.assertIsNone(self.getter(l,integer=True));self.assertFalse(self.f.calls)
+    def test_dispatch_key_is_distinct(self):
+        m=self.f.base.m;seen=[];m.begin_contract_reward=lambda *args:seen.append(args);m.execute_activation(m.DIFFICULTY_XP_EVENT_KEY,3.);self.assertEqual(seen,[('DifficultyXP',3.)]);self.assertNotIn(m.DIFFICULTY_XP_EVENT_KEY,m.REWARD_KEYS)

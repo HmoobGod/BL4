@@ -438,6 +438,76 @@ class KillXPTrial(ContractRewardTrial):
         return float(target) if target<=100 else original
 
 
+DIFFICULTY_XP_NAME = 'Att_PlayerDifficulty_CombatXP_Multiplier'
+DIFFICULTY_XP_HOOK = 'bl4_custom_difficulty_xp_r63'
+DIFFICULTY_VALUE = '/Script/OakGame.PlayerDifficultyDataTableValueResolver'
+DIFFICULTY_CONTEXT = '/Script/GbxGame.GbxPlayerControllerContextResolver'
+
+
+class DifficultyXPBinding(KillXPBinding):
+    """Separate decoded difficulty-column reader, not the blackboard setter."""
+    def definition(self, name):
+        if name != DIFFICULTY_XP_NAME:
+            raise ValueError('unsupported difficulty reward definition')
+        d=self.def_type(name,self.def_struct,True)
+        if type(d) is not self.def_type or d._name!=name or identity(d._type)!=identity(self.def_struct):
+            raise ValueError('unresolved difficulty XP definition')
+        for k in ('Context','Value'):prop(d._type,k,'ZGbxInlineStructProperty')
+        c,v=d.Context,d.Value
+        if c._type._path_name()!=DIFFICULTY_CONTEXT or v._type._path_name()!=DIFFICULTY_VALUE:
+            raise ValueError('difficulty XP resolver mismatch')
+        prop(v._type,'bUseWorldDifficulty','ZBoolProperty')
+        prop(v._type,'BalanceTableColumn','ZNameProperty')
+        e=prop(v._type,'ResolvedType','ZEnumProperty').Enum
+        if (v.bUseWorldDifficulty is not False or v.BalanceTableColumn!='CombatExperience'
+                or e._path_name()!='/Script/GbxCore.EGbxType' or getattr(v.ResolvedType,'name',None)!='Float'):
+            raise ValueError('not the local float combat experience column')
+        # The existing effective XP resolver is a separate read-only witness.
+        effective=super().definition(KILL_NAME)
+        if effective[0]==identity(d):raise ValueError('difficulty and effective XP definitions alias')
+        return (identity(d),identity(c._type),identity(v._type),identity(e),effective)
+
+
+class DifficultyXPTrial(KillXPTrial):
+    """Experimental alternate calculation: never modifies difficulty or XP.
+
+    A nonnegative raw bonus is admitted only when a separate effective
+    blackboard getter agrees with 1+raw. This is a conservative correlation,
+    not proof of native additive semantics or downstream award consumption.
+    The existing kill-event trial remains a separate mutually exclusive lane.
+    """
+    event_label='difficulty XP column calculation inside native kill-award event'
+
+    def __init__(self,*args):
+        super().__init__(*args)
+        self.names=(DIFFICULTY_XP_NAME,);self.hook_id=DIFFICULTY_XP_HOOK
+        self.label='difficulty-table XP'
+
+    def adjust(self,original,default,integer,func,name,owner):
+        if integer or type(original) is not float or not math.isfinite(original) or not 0<=original<=9:
+            return original
+        def still_eligible():
+            self._scope()
+            return (self.gate() and self.permission() and not self.stop_requested and not self.fault
+                    and self.clock()<self.record[3] and self._registered()
+                    and self.binding.definition(name)==self.defs[name])
+        try:
+            if original==default:
+                with self.hooks.prevent_hooking_direct_calls():
+                    raw=func(name,owner,-123456.)
+                if type(raw) is not float or raw!=original or not still_eligible():return original
+            with self.hooks.prevent_hooking_direct_calls():
+                effective=func(KILL_NAME,owner,-123456.)
+            if (type(effective) is not float or not math.isfinite(effective)
+                    or not math.isclose(effective,1.+original,rel_tol=1e-6,abs_tol=1e-6)
+                    or not still_eligible()):return original
+            target=(1.+original)*self.selection-1.
+            return float(target) if original<target<=99. else original
+        except Exception:
+            # Witnesses are pure getter calls; return the original result once.
+            return original
+
+
 PICKUP_PATH = '/Script/GbxGame.InventoryPickup:OnActorOverlap'
 PICKUP_NAME = 'calc_cash_pickup'
 PICKUP_HOOK = 'bl4_custom_eridium_overlap_calc_r63'
