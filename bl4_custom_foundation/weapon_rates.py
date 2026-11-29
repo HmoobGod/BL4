@@ -7,7 +7,10 @@ import re
 
 AMMO_KEYS = frozenset(('ammo_regen_rate', 'ammo_regen_delay'))
 FIRE_KEYS = frozenset(('damage', 'fire_rate', 'weapon_spread', 'weapon_recoil'))
-WEAPON_KEYS = FIRE_KEYS | frozenset(('reload',)) | AMMO_KEYS
+STATUS_KEY = 'weapon_status_damage'
+STATUS_CLASS = '/Script/OakGame.WeaponBehavior_OakStatusEffectModifier'
+STATUS_BASE = '/Script/GbxWeapon.WeaponBehavior_StatusEffectModifier'
+WEAPON_KEYS = FIRE_KEYS | frozenset(('reload', STATUS_KEY)) | AMMO_KEYS
 STATES = frozenset(('Active', 'Using', 'Firing', 'Reloading'))
 
 
@@ -143,7 +146,7 @@ def matching_behavior_entries(w, key, index, arr):
         m = re.fullmatch(r'UM([0-9]+)_[A-Za-z0-9_]+', name)
         if m is None or int(m.group(1)) != index:
             continue
-        if (key in FIRE_KEYS and is_fire(b)) or (key == 'reload' and str(b.Class.Name) == 'WeaponBehavior_StockReload') or (key in AMMO_KEYS and str(b.Class.Name) == 'WeaponBehavior_AmmoPool'):
+        if (key in FIRE_KEYS and is_fire(b)) or (key == 'reload' and str(b.Class.Name) == 'WeaponBehavior_StockReload') or (key in AMMO_KEYS and str(b.Class.Name) == 'WeaponBehavior_AmmoPool') or (key == STATUS_KEY and b.Class._path_name() == STATUS_CLASS and any(c._path_name() == STATUS_BASE for c in b.Class._superfields())):
             if live(b) in found or token(b.Outer) != token(w):
                 raise ValueError('ambiguous or foreign weapon behavior')
             found[live(b)] = b
@@ -154,6 +157,14 @@ def matching_behavior_entries(w, key, index, arr):
 
 def fields(b, key):
     from .gameplay_fields import pair
+    if key == STATUS_KEY:
+        from .double_jump import struct
+        data = struct(b, 'StatusEffectModifierData', '/Script/OakGame.OakStatusEffectModifierData_WeaponBehavior')
+        value = struct(data, 'DPSApplicationModifier', '/Script/GbxCore.GbxAttributeFloat')
+        result = pair(value)
+        if any(f[2] != 'ZFloatProperty' or f[3] > 100 for f in result):
+            raise ValueError('invalid status damage field')
+        return result
     name = {'damage': 'damage', 'fire_rate': 'firerate', 'weapon_spread': 'spread',
             'weapon_recoil': 'RecoilScale', 'reload': 'ReloadTime',
             'ammo_regen_rate': 'RegenRate', 'ammo_regen_delay': 'ConsumeRegenDelay'}[key]
@@ -214,6 +225,15 @@ def damage_witness(w, index, fire):
     return candidates[0]
 
 
+def status_weapon_witness(w, index):
+    if w.Class._path_name() != '/Script/OakGame.OakWeapon':
+        raise ValueError('exact native ordinary gun required')
+    fire = matching_behavior(w, 'damage', index)
+    if not any(c._path_name() == FIRE_BASE for c in (fire.Class, *fire.Class._superfields())):
+        raise ValueError('exact native fire behavior required')
+    return live(fire), damage_witness(w, index, fire)
+
+
 def capture(pawn, key, weak):
     w = active_weapon(pawn)
     if str(w.CurrentState) != 'Active':
@@ -221,6 +241,8 @@ def capture(pawn, key, weak):
     index = mode(w)
     b = matching_behavior(w, key, index)
     witness = damage_witness(w, index, b) if key == 'damage' else None
+    if key == STATUS_KEY:
+        witness = status_weapon_witness(w, index)
     if key in AMMO_KEYS:
         # Require ordinary stock-reload behavior and existing positive native regen.
         matching_behavior(w, 'reload', index)
@@ -249,6 +271,11 @@ def resolve(pawn, scope):
                 witness_ok = damage_witness(w, scope['mode'], current) == scope['damage_witness']
             except (AttributeError, TypeError, ValueError):
                 witness_ok = False
+    if scope['key'] == STATUS_KEY:
+        try:
+            witness_ok = status_weapon_witness(w, scope['mode']) == scope['damage_witness']
+        except (AttributeError, TypeError, ValueError):
+            witness_ok = False
     # Restore only the old, still-owned instance when mode/active weapon changes.
     # If ownership or slots disappear, fail closed and never write replacement.
     try:
@@ -303,6 +330,8 @@ def validate_targets(scope, targets):
         validate_ammo(scope)
     if scope['key'] == 'reload':
         validate_reload_floor(scope, targets)
+    if scope['key'] == STATUS_KEY and any(not 0 < t <= 100 for t in targets):
+        raise ValueError('status damage target outside conservative bound')
 
 
 def validate_reload_floor(scope, targets):

@@ -40,6 +40,7 @@ FEATURES = {
     'melee_cooldown': ('Melee cooldown speed (experimental)', .5, 2.),
     'splash_damage': ('Local splash damage multiplier (experimental)', .5, 3.),
     'splash_radius': ('Local splash radius multiplier (experimental)', .5, 2.),
+    'weapon_status_damage': ('Equipped gun status-effect damage multiplier (experimental)', .5, 5.),
     'weapon_spread': ('Weapon spread scale (experimental)', .1, 3.),
     'weapon_recoil': ('Weapon recoil scale (experimental)', .1, 3.),
     'fire_rate': ('Weapon fire rate multiplier (experimental)', .5, 3.),

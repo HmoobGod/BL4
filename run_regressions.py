@@ -357,6 +357,11 @@ from test_category_damage import CategoryDamageTests
 for name in CategoryDamageTests.__dict__:
     if name.startswith("test_"):
         t=CategoryDamageTests(name);unique[t.id()]=t
+from test_weapon_status_damage import WeaponStatusDamage, PersistentWeaponStatusDamage
+for cls in (WeaponStatusDamage, PersistentWeaponStatusDamage):
+    for name in cls.__dict__:
+        if name.startswith('test_'):
+            t=cls(name);unique[t.id()]=t
 assert all(not isinstance(t,unittest.loader._FailedTest) for t in unique.values())
 result=unittest.TextTestRunner(verbosity=2).run(unittest.TestSuite(unique.values()))
 raise SystemExit(not result.wasSuccessful())
