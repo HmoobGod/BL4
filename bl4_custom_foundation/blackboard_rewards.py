@@ -557,6 +557,7 @@ class GunFormulaBinding(GunBinding):
 
 
 class GunFormulaTrial(GunTrial):
+    formula_label='gun'
     outcome='gun additive and five gun-family expressions checked; actual hit damage unverified'
     armed_note='existing local gun entry and six native expressions witnessed; linked companion effects possible'
 
@@ -583,7 +584,7 @@ class GunFormulaTrial(GunTrial):
             objs,key,missing,v,fp,p,peers,w=self.stable()
             self.target=number(v*self.scale)
             if not self.formula_matches(w,v) or not all(0<peer+self.target-1.<=100 for _,peer,_ in w[2]):
-                raise ValueError('gun expression baseline or target invalid')
+                raise ValueError(self.formula_label+' expression baseline or target invalid')
             if self.permission() is not True or near(v,self.target):raise ValueError('activation not permitted or ineffective target')
             self.formula_base=self.formula_identity(w)
             self.base=(key,missing,v,fp,p,peers)
@@ -591,7 +592,7 @@ class GunFormulaTrial(GunTrial):
             self.record=(tuple(self.weak(o) for o in objs),tuple(identity(o) for o in objs),self.thread(),float('inf') if continuous else self.clock()+30.)
             self.phase='armed'
             self.report('EXPERIMENT: '+self.name+(' armed for this session; ' if continuous else ' armed for 30 seconds; ')+self.armed_note+'.');return True
-        except Exception as e:self.report('HOLD: gun '+str(e)[:140]);return False
+        except Exception as e:self.report('HOLD: '+self.formula_label+' '+str(e)[:140]);return False
 
     def matches(self,s,v,fp):
         return self.primary_matches(s,v,fp) and self.formula_matches(s[7],v,self.formula_base)
@@ -652,3 +653,60 @@ class EridiumFormulaTrial(Trial):
             self.report('HOLD: '+str(exc)[:140]);return False
     def matches(self,s,v,fp):
         return self.primary_matches(s,v,fp) and self.formula_matches(s[7],v,self.formula_base)
+
+# Exact independent actor entries and decoded additive expressions. Never
+# infer a missing entry, write a shared expression, or dispatch a new attack.
+CATEGORY_DAMAGE = {
+    'native_gadget_damage': (
+        'caused_damage_gadget_multiplier', 'calc_caused_damage_gadget_additive',
+        tuple(('calc_caused_damage_'+kind+'_multiplier', 'caused_damage_'+kind+'_multiplier')
+              for kind in ('grenade','heavy_weapon','turret'))),
+    'native_action_skill_damage': (
+        'caused_damage_action_skill_multiplier', 'calc_caused_damage_action_skill_additive',
+        (('calc_caused_damage_action_skill_multiplier','caused_damage_skill_multiplier'),)),
+}
+
+
+class CategoryDamageBinding(GunFormulaBinding):
+    targets={mode: spec[0] for mode,spec in CATEGORY_DAMAGE.items()}
+
+    def context_path(self,name):
+        if name not in self.targets.values():raise ValueError('unsupported category damage attribute')
+        return ENGINE+'ActorContextResolver'
+
+    def category_formula(self,pawn,mode):
+        _,additive,branches=CATEGORY_DAMAGE[mode]
+        read=self.calls['GetValueOfAttribute']
+        add=read(additive,pawn,-123456.)
+        if type(add) not in (int,float) or not math.isfinite(add) or not -1.<add<=99.:
+            raise ValueError('category additive expression unavailable')
+        rows=tuple((self.expression_key(formula),number(read(peer,pawn,-123456.)),
+                    number(read(formula,pawn,-123456.))) for formula,peer in branches)
+        key=self.expression_key(additive)
+        if len({key[0],*(row[0][0] for row in rows)})!=len(rows)+1:
+            raise ValueError('aliased category damage definitions')
+        return key,float(add),rows
+
+
+class CategoryDamageTrial(GunFormulaTrial):
+    """Same isolated typed actor transaction; two distinct damage consumers."""
+    targets=CategoryDamageBinding.targets
+    formula_label='category damage'
+    outcome='category expression readback checked; actual damage unverified'
+    armed_note='existing local damage entry and category expressions witnessed; linked effects possible'
+
+    def peer_names(self):
+        return tuple(n for n in (*TARGETS.values(),GUN_KEY,*GUN_PEERS,MELEE_KEY)
+                     if n!=self.name)
+
+    def observe(self):
+        s=GunTrial.observe(self)
+        try:w=self.binding.category_formula(s[0][1],self.mode)
+        except Exception:w=None
+        return (*s[:7],w)
+
+    def formula_matches(self,w,value,baseline=None):
+        return (w is not None and len(w[2])==len(CATEGORY_DAMAGE[self.mode][2])
+                and (baseline is None or self.formula_identity(w)==baseline)
+                and near(w[1],value-1.)
+                and all(near(result,peer+value-1.) for _,peer,result in w[2]))
