@@ -643,3 +643,60 @@ class IndependentCurrencyTrial(EridiumOverlapTrial):
         # Select by immutable event witness, never by caller-provided currency.
         if self.event is None:return original
         return return_value(original,default,self.scales[self.event[3][-1]],integer)
+
+# Separate ordinary mission table bases, not contract expression formulas.
+MISSION_COLUMNS = {
+    'VerySmall':'VerySmall_15_E9F137AB490F20A60FAA08B3C5416430',
+    'Small':'Small_4_A8AB43CA461A0EBF9DF1A38F89EEC72D',
+    'Medium':'Medium_6_574E3CE84132FA2A610EEFB205A1438A',
+    'Large':'Large_10_27CF65FE40FA72E26F29DDBB191C370F',
+    'VeryLarge':'VeryLarge_16_10A9286342DEBB0B32074F92D7628C6F',
+}
+MISSION_DEFS = {
+    'Att_Reward_'+category+'Mission_'+kind+'_'+tier: (category+'_'+kind, column)
+    for category in ('Main','Side','Micro') for kind in ('Experience','Eridium')
+    for tier,column in MISSION_COLUMNS.items()
+}
+
+class MissionTableBinding(ContractBinding):
+    def __init__(self, functions, def_type, def_struct, handle_type):
+        super().__init__(functions, def_type, def_struct)
+        self.handle_type=handle_type
+
+    def definition(self, name):
+        row,column=MISSION_DEFS[name]
+        d=self.def_type(name,self.def_struct,True)
+        if type(d) is not self.def_type or d._name!=name or identity(d._type)!=identity(self.def_struct):
+            raise ValueError('unresolved mission attribute')
+        for k in ('Context','Value'):prop(d._type,k,'ZGbxInlineStructProperty')
+        ctx=d.Context
+        if ctx is not None and (not hasattr(ctx,'_type') or ctx._type is not None):
+            raise ValueError('unexpected mission context resolver')
+        v=d.Value
+        if v._type._path_name()!='/Script/GbxEngine.GbxConstantAttributeValueResolver':
+            raise ValueError('not exact mission table constant')
+        init=struct(v,'AttributeInit','/Script/GbxEngine.GbxAttributeInit')
+        table=struct(init,'DataTableValue','/Script/GbxEngine.DataTableValueHandle')
+        prop(table._type,'DataTable','ZGbxDefPtrProperty')
+        for k in ('RowName','ColumnName'):prop(table._type,k,'ZNameProperty')
+        dt=table.DataTable
+        if (type(dt) is not self.def_type or dt._name!='Table_MissionReward' or dt._type is None
+                or dt._type._path_name()!='/Script/GbxEngine.GbxUEDataTableDef'
+                or str(table.RowName)!=row or str(table.ColumnName)!=column):
+            raise ValueError('mission reward table/row/column mismatch')
+        prop(init._type,'attribute','ZGameDataHandleProperty'); a=init.attribute
+        if type(a) is not self.handle_type or a._name!='None' or type(a._type_handle) is not int or a._type_handle!=0:
+            raise ValueError('unexpected nested attribute')
+        for k in ('constant','PostScale'):prop(init._type,k,'ZFloatProperty')
+        if any(type(x) is not float or not math.isfinite(x) for x in (init.constant,init.PostScale)):
+            raise ValueError('invalid mission initializer')
+        return (identity(d),identity(d._type),identity(v._type),identity(init._type),identity(table._type),
+                identity(dt),identity(dt._type),row,column,init.constant,init.PostScale)
+
+class MissionTableTrial(ContractRewardTrial):
+    """Separate mission base getter experiment, not a confirmed award hook."""
+    def __init__(self, kind, scale, binding, hooks, context, weak, clock, thread, report, permission):
+        super().__init__(kind,scale,binding,hooks,context,weak,clock,thread,report,permission)
+        self.names=tuple(n for n,(r,c) in MISSION_DEFS.items() if r.endswith('_'+kind))
+        self.hook_id='bl4_custom_mission_table_r63'
+        self.label='mission table '+kind
