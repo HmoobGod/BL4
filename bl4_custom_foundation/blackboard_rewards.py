@@ -667,8 +667,15 @@ CATEGORY_DAMAGE = {
 }
 
 
+PASSIVE_MODE = 'native_passive_skill_damage'
+PASSIVE_KEY = 'caused_damage_passive_skill_multiplier'
+PASSIVE_MAIN = 'calc_caused_damage_passive_skill_multiplier'
+PASSIVE_PEER = 'caused_damage_skill_multiplier'
+PASSIVE_CLASSES = ('exo','gravitar','paladin','siren')
+
+
 class CategoryDamageBinding(GunFormulaBinding):
-    targets={mode: spec[0] for mode,spec in CATEGORY_DAMAGE.items()}
+    targets={**{mode: spec[0] for mode,spec in CATEGORY_DAMAGE.items()}, PASSIVE_MODE: PASSIVE_KEY}
 
     def context_path(self,name):
         if name not in self.targets.values():raise ValueError('unsupported category damage attribute')
@@ -690,7 +697,7 @@ class CategoryDamageBinding(GunFormulaBinding):
 
 class CategoryDamageTrial(GunFormulaTrial):
     """Same isolated typed actor transaction; two distinct damage consumers."""
-    targets=CategoryDamageBinding.targets
+    targets={mode: spec[0] for mode,spec in CATEGORY_DAMAGE.items()}
     formula_label='category damage'
     outcome='category expression readback checked; actual damage unverified'
     armed_note='existing local damage entry and category expressions witnessed; linked effects possible'
@@ -719,19 +726,61 @@ class _GroupedCategoryTrial(SessionCashMixin, CategoryDamageTrial):
         return tuple(n for n in super().peer_names() if n not in owned)
 
 
+class _GroupedPassiveSkillTrial(_GroupedCategoryTrial):
+    """Independent passive skill entry and the five actual expression consumers."""
+    targets={PASSIVE_MODE: PASSIVE_KEY}
+    formula_label='passive skill damage'
+    outcome='passive skill and class expression readbacks checked; actual damage unverified'
+    armed_note='existing local passive skill entry and five expressions witnessed'
+
+    def peer_names(self):
+        # Identical common external peers to the paired category receipts.
+        owned = set(CategoryDamageBinding.targets.values())
+        return tuple(n for n in (*TARGETS.values(),CASH_GENERIC,GUN_KEY,*GUN_PEERS,MELEE_KEY) if n not in owned)
+
+    def observe(self):
+        s=GunTrial.observe(self)
+        try:
+            b=self.binding;read=b.calls['GetValueOfAttribute'];pawn=s[0][1]
+            main=number(read(PASSIVE_MAIN,pawn,-123456.))
+            skill=number(read(PASSIVE_PEER,pawn,-123456.))
+            main_key=b.expression_key(PASSIVE_MAIN)
+            rows=[(main_key,skill,main)]
+            for family in PASSIVE_CLASSES:
+                name='calc_caused_damage_passive_skill_'+family+'_multiplier'
+                potency=number(read('skill_potency_'+family+'_multiplier',pawn,-123456.))
+                effective=skill+potency-1.
+                rows.append((b.expression_key(name),effective,number(read(name,pawn,-123456.))))
+            if len({row[0][0] for row in rows})!=len(rows):raise ValueError('aliased passive expressions')
+            # The native main expression is not itself an additive-only value.
+            # Derive that witness by subtracting the independently read skill peer.
+            w=(main_key,main-skill,tuple(rows))
+        except Exception:w=None
+        return (*s[:7],w)
+
+    def formula_matches(self,w,value,baseline=None):
+        return (w is not None and len(w[2])==1+len(PASSIVE_CLASSES)
+                and (baseline is None or self.formula_identity(w)==baseline)
+                and near(w[1],value-1.)
+                and all(near(result,peer+value-1.) for _,peer,result in w[2]))
+
+
 class SessionCategoryDamage:
-    """Both native categories together; preflight both, drain both on any stop.
+    """Required pair plus optional passive skill; preflight and drain all admitted entries.
 
     Each child retains its exact original entry, formula and delayed receipt.
-    No atomic native multi-entry setter exists: a failed second dispatch causes
+    No atomic native multi-entry setter exists: a failed later dispatch causes
     immediate cleanup of the first on the same monitor callback where possible.
     """
-    def __init__(self, scale, binding, context, weak, clock, thread, report, permission):
+    def __init__(self, scale, binding, context, weak, clock, thread, report, permission, include_passive=False):
         self.selection = scale
         self.next_selection = None
         self.report, self.permission = report, permission
         self.children = tuple(_GroupedCategoryTrial(mode, scale, binding, context, weak, clock, thread, report, permission)
                               for mode in CATEGORY_DAMAGE)
+        self.include_passive = include_passive is True
+        if self.include_passive:
+            self.children += (_GroupedPassiveSkillTrial(PASSIVE_MODE, scale, binding, context, weak, clock, thread, report, permission),)
         self.phase = 'idle'
         self.stop_requested = self.busy = self.fault = self._failed = False
 
@@ -749,13 +798,21 @@ class SessionCategoryDamage:
         try:
             if self.permission() is not True:
                 raise ValueError('permission ended')
-            for child in self.children:
+            for child in self.children[:2]:
                 if self.stop_requested or not child.begin():
                     raise ValueError('both category expressions must be available')
-            a, b = self.children
-            if (a.record[1:3] != b.record[1:3] or a.board_key != b.board_key
-                    or a.base[0][0] == b.base[0][0] or a.base[1] != b.base[1]
-                    or a.base[5] != b.base[5]
+            if self.include_passive:
+                passive=self.children[2]
+                if self.stop_requested:raise ValueError('permission ended')
+                if not passive.begin():
+                    if passive.record is not None or passive.owned or passive.fault:
+                        raise ValueError('passive admission returned an unexpected receipt')
+                    self.children=self.children[:2]
+                    self.report('HOLD: passive skill formulas unavailable; using original two-category fallback')
+            a=self.children[0]
+            if (len({c.base[0][0] for c in self.children})!=len(self.children)
+                    or any(c.record[1:3]!=a.record[1:3] or c.board_key!=a.board_key
+                           or c.base[1]!=a.base[1] or c.base[5]!=a.base[5] for c in self.children[1:])
                     or self.stop_requested or self.permission() is not True):
                 raise ValueError('category entry scope or identity disagreement')
             self.phase = 'armed'
@@ -782,7 +839,7 @@ class SessionCategoryDamage:
         if self.record is None:
             self.fault = self._failed
             self.phase = 'fault' if self.fault else 'done'
-            self.report('FAULT: combined category damage; exit game' if self.fault else 'EXPERIMENT: both category entries restored or never changed')
+            self.report('FAULT: combined category damage; exit game' if self.fault else 'EXPERIMENT: all admitted category entries restored or never changed')
 
     def tick(self, permitted):
         if self.busy or self.record is None:
@@ -795,7 +852,7 @@ class SessionCategoryDamage:
                 return
             activating = self.phase == 'armed'
             if activating:
-                # Check both receipts again before either setter is dispatched.
+                # Check all receipts again before any setter is dispatched.
                 for child in self.children:
                     observed = child.stable()
                     if (not child.matches(observed,child.base[2],child.base[3])
@@ -812,7 +869,7 @@ class SessionCategoryDamage:
                     self._drain()
                     return
             if activating:
-                # The second setter must not invalidate the first receipt.
+                # A later setter must not invalidate an earlier receipt.
                 for child in self.children:
                     observed=child.stable()
                     if (not child.matches(observed,child.target,child.target_fp)
