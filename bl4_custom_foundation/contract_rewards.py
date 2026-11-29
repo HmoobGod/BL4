@@ -879,3 +879,106 @@ class DifficultyEridiumTrial(EridiumOverlapTrial):
             return float(target) if original<target<=99. else original
         except Exception:
             return original
+
+# Dedicated item-pool probability inputs, not rarity weights or gear luck.
+DROP_PATH = '/Script/OakGame.OakCharacter:DropLoot'
+DROP_HOOK = 'bl4_custom_dedicated_drop_r63'
+DROP_NAMES = tuple('Att_Loot_UVH_'+tier+'Scalar'+suffix
+                   for suffix in ('','_Raid1','_Raid2','_Tuba')
+                   for tier in ('Primary','Secondary','Tertiary','Shiny'))
+
+
+class DedicatedDropBinding(ContractBinding):
+    def __init__(self,functions,def_type,def_struct):
+        super().__init__(functions,def_type,def_struct)
+        self.apis={p:v for p,v in self.apis.items() if not v[2]}
+        fs=[f for f in functions if f._path_name()==DROP_PATH]
+        if len(fs)!=1 or not self.apis:raise ValueError('exact DropLoot and float getter required')
+        f=fs[0]
+        if (f.Outer._path_name()!=DROP_PATH.rsplit(':',1)[0] or f.NumParams!=0
+                or tuple(f._properties())):raise ValueError('DropLoot signature mismatch')
+        self.event_id=identity(f)
+        # Builds differ in available raid/DLC definitions. Admit only exact
+        # individually resolved definitions, never substitute a similar name.
+        admitted=[]
+        for name in DROP_NAMES:
+            try:self.definition(name)
+            except Exception:continue
+            admitted.append(name)
+        if not admitted:raise ValueError('no exact dedicated drop definitions available')
+        self.names=tuple(admitted)
+
+    def definition(self,name):
+        if name not in DROP_NAMES:raise ValueError('unsupported dedicated drop probability')
+        d=self.def_type(name,self.def_struct,True)
+        if type(d) is not self.def_type or d._name!=name or identity(d._type)!=identity(self.def_struct):
+            raise ValueError('unresolved dedicated drop definition')
+        for k in ('Context','Value'):prop(d._type,k,'ZGbxInlineStructProperty')
+        c,v=d.Context,d.Value
+        if not EnemyBaseXPBinding._null_context(c) or v._type._path_name()!=EXPR:
+            raise ValueError('dedicated drop resolver mismatch')
+        e=struct(v,'Expression',EXPR_STRUCT)
+        vs=struct(e,'variables','/Script/GbxEngine.GbxExpressionVariablesContainer')
+        # Compiled formula is opaque in the historical reflection dump. Pin
+        # the exact definition/resolver/layout; no raw memory or map writes.
+        return (identity(d),identity(d._type),identity(v._type),identity(e._type),identity(vs._type))
+
+
+class DedicatedDropTrial(KillXPTrial):
+    """Override only an existing pure probability getter during natural loot.
+
+    Never invoke DropLoot, reroll an item, mutate a pool or write actor state.
+    Internal native callers may bypass both reflected hooks.
+    """
+    event_path=DROP_PATH
+    event_label='dedicated loot probability inside natural local DropLoot'
+
+    def __init__(self,scale,*args):
+        if type(scale) not in (int,float) or not math.isfinite(scale) or not 1.<scale<=5.:
+            raise ValueError('choose Drop Rate above 1x through 5x')
+        super().__init__(scale,*args)
+        self.names=self.binding.names;self.hook_id=DROP_HOOK;self.label='dedicated drop probability'
+
+    def _actor(self,a):
+        (pc,pawn,_,_),ids=self._scope()
+        if (a is None or identity(a) in ids or pc.Class._path_name()!='/Script/OakGame.OakPlayerController'
+                or a.Class._path_name()!='/Script/OakGame.OakCharacter' or 'Default__' in a._path_name()
+                or a.HasAuthority() is not True or getattr(a,'PlayerState',None) is not None):return False
+        from .loot_vacuum import level
+        if level(a)!=level(pawn):return False
+        p=prop(a.Class,'KillerActor','ZObjectProperty')
+        if p.PropertyClass._path_name()!='/Script/Engine.Actor':return False
+        killer=a.KillerActor
+        if killer is None or identity(killer) not in ids[:2]:return False
+        h=struct(a,'HealthState','/Script/OakGame.OakCharacterHealthState')
+        prop(h._type,'bCurrentlyDead','ZBoolProperty')
+        return h.bCurrentlyDead is True
+
+    def event_pre(self,obj,args,ret,func):
+        if self.phase!='active' or self.stop_requested or self.fault:return None
+        if self.event is not None:
+            self.event=None;self.stop('nested DropLoot');return None
+        try:
+            if self.thread()!=self.record[2] or not self.permission() or not self._registered() or self.clock()>=self.record[3]:
+                self.stop('loot scope expired');return None
+            if (ret is not self.hooks.Unset or func.func._path_name()!=DROP_PATH
+                    or identity(func.func)!=self.binding.event_id or not self._actor(obj)):return None
+            if (identity(obj.DropLoot.func)!=self.binding.event_id or not self.permission()):return None
+            self.event=(self.weak(obj),identity(obj),self.clock())
+        except Exception:self.event=None
+        return None
+
+    def gate(self):
+        if not super().gate():return False
+        try:return self._actor(self.event[0]())
+        except Exception:return False
+
+    def owner_allowed(self,owner):
+        return (owner is not None and self.gate()
+                and identity(owner) in (*self.record[1][:2],self.event[1]))
+
+    def adjust(self,original,default,integer,func,name,owner):
+        # Out-of-range values may have different units or semantics. Never
+        # convert them, activate a zero-probability pool or scale a fallback.
+        if integer or not math.isfinite(original) or not 0.<original<1. or original==default:return original
+        return min(1.,original*self.selection)
