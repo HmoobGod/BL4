@@ -109,6 +109,7 @@ class ContractRewardTrial:
         self.kind, self.selection = kind, selection_value(scale)
         self.names = KINDS[kind]
         self.hook_id = HOOK_ID
+        self.label = 'contract '+kind
         self.binding, self.hooks, self.context, self.weak = binding, hooks, context, weak
         self.clock, self.thread, self.report, self.permission = clock, thread, report, permission
         self.record = None
@@ -167,7 +168,7 @@ class ContractRewardTrial:
             if self._scope()[1] != ids or not self.permission() or not self._registered():
                 raise ValueError('contract hook admission changed')
             self.phase = 'active'
-            self.report('EXPERIMENT: '+('contract '+self.kind if self.hook_id==HOOK_ID else 'kill XP')+' calculation hook active for 30 seconds; native award consumer unverified.')
+            self.report('EXPERIMENT: '+self.label+' calculation hook active for 30 seconds; native award consumer unverified.')
             return True
         except Exception as exc:
             self.report('HOLD: contract reward '+str(exc)[:120])
@@ -341,25 +342,28 @@ class KillXPTrial(ContractRewardTrial):
     Never invokes, blocks, or replays the award; never sets XP or enemy state.
     Native internal calculation may bypass reflection entirely.
     """
+    event_path = KILL_PATH
+    event_label = 'enemy XP calculation only inside native kill-award event'
+
     def __init__(self,scale,binding,hooks,context,weak,clock,thread,report,permission):
         super().__init__('Experience',scale,binding,hooks,context,weak,clock,thread,report,permission)
-        self.names=(KILL_NAME,); self.hook_id=KILL_HOOK
+        self.names=(KILL_NAME,); self.hook_id=KILL_HOOK; self.label="kill XP"
         self.event_hooks=[]; self.event=None
 
     def _registered(self):
-        return super()._registered() and all(self.hooks.has_hook(KILL_PATH,k,KILL_HOOK) is True for k in self.event_hooks)
+        return super()._registered() and all(self.hooks.has_hook(self.event_path,k,self.hook_id) is True for k in self.event_hooks)
 
     def begin(self):
         if not super().begin(): return False
         try:
             kinds=(self.hooks.Type.POST_UNCONDITIONAL,self.hooks.Type.PRE)
-            if any(self.hooks.has_hook(KILL_PATH,k,KILL_HOOK) is not False for k in kinds):
-                raise ValueError('kill event hook identity unavailable')
+            if any(self.hooks.has_hook(self.event_path,k,self.hook_id) is not False for k in kinds):
+                raise ValueError('reward event hook identity unavailable')
             for k,cb in zip(kinds,(self.event_post,self.event_pre),strict=True):
                 self.event_hooks.append(k)
-                if self.hooks.add_hook(KILL_PATH,k,KILL_HOOK,cb) is not True or not self._registered():
-                    raise ValueError('kill event registration failed')
-            self.report('EXPERIMENT: enemy XP calculation only inside native kill-award event; actual awards unverified.')
+                if self.hooks.add_hook(self.event_path,k,self.hook_id,cb) is not True or not self._registered():
+                    raise ValueError('reward event registration failed')
+            self.report('EXPERIMENT: '+self.event_label+'; actual awards unverified.')
             return True
         except Exception:
             self._cleanup();return False
@@ -368,8 +372,8 @@ class KillXPTrial(ContractRewardTrial):
         self.event=None; self.stop_requested=True
         for k in reversed(self.event_hooks):
             try:
-                if self.hooks.has_hook(KILL_PATH,k,KILL_HOOK) is True:self.hooks.remove_hook(KILL_PATH,k,KILL_HOOK)
-                if self.hooks.has_hook(KILL_PATH,k,KILL_HOOK) is not False:self.fault=True
+                if self.hooks.has_hook(self.event_path,k,self.hook_id) is True:self.hooks.remove_hook(self.event_path,k,self.hook_id)
+                if self.hooks.has_hook(self.event_path,k,self.hook_id) is not False:self.fault=True
             except Exception:self.fault=True
         self.event_hooks.clear()
         super()._cleanup()
@@ -415,7 +419,7 @@ class KillXPTrial(ContractRewardTrial):
 
     def tick(self,permit=True):
         if self.event is not None:
-            self.event=None; self.stop('missing synchronous kill award post')
+            self.event=None; self.stop('missing synchronous reward event post')
         super().tick(permit)
 
     def adjust(self,original,default,integer,func,name,owner):
@@ -432,3 +436,102 @@ class KillXPTrial(ContractRewardTrial):
             except Exception:return original
         target=original*self.selection
         return float(target) if target<=100 else original
+
+
+PICKUP_PATH = '/Script/GbxGame.InventoryPickup:OnActorOverlap'
+PICKUP_NAME = 'calc_cash_pickup'
+PICKUP_HOOK = 'bl4_custom_eridium_overlap_calc_r63'
+
+
+class EridiumOverlapBinding(ContractBinding):
+    """Historical ordinary Eridium aspect points to the cash expression.
+
+    Intercept its numeric result only in an exact Eridium overlap; neither
+    the shared formula nor either player multiplier is modified.
+    """
+    def __init__(self, functions, def_type, def_struct):
+        super().__init__(functions, def_type, def_struct)
+        fs = [f for f in functions if f._path_name() == PICKUP_PATH]
+        if len(fs) != 1:
+            raise ValueError('exact inventory overlap unavailable')
+        f=fs[0]; ps=tuple(f._properties())
+        if (f.Outer._path_name()!=PICKUP_PATH.rsplit(':',1)[0] or f.NumParams!=2
+                or tuple((str(p.Name),type(p).__name__,p.PropertyClass._path_name()) for p in ps)!=
+                tuple((n,'ZObjectProperty','/Script/Engine.Actor') for n in ('OverlappedActor','OtherActor'))
+                or any(p.ArrayDim!=1 for p in ps)):
+            raise ValueError('inventory overlap signature mismatch')
+        self.event_id=identity(f)
+
+    def definition(self,name):
+        if name!=PICKUP_NAME:raise ValueError('unsupported pickup calculation')
+        d=self.def_type(name,self.def_struct,True)
+        if type(d) is not self.def_type or d._name!=name or identity(d._type)!=identity(self.def_struct):
+            raise ValueError('unresolved pickup formula')
+        for k in ('Context','Value'):prop(d._type,k,'ZGbxInlineStructProperty')
+        c,v=d.Context,d.Value
+        if c._type._path_name()!='/Script/GbxEngine.ActorContextResolver' or v._type._path_name()!=EXPR:
+            raise ValueError('pickup expression resolver mismatch')
+        e=struct(v,'Expression',EXPR_STRUCT)
+        return identity(d),identity(c._type),identity(v._type),identity(e._type)
+
+
+class EridiumOverlapTrial(KillXPTrial):
+    """Natural single-stack Eridium overlap only; no collection invocation.
+
+    Body/package and beam are positive decoded evidence, not proof of a live
+    inventory definition. Native callers and constant overrides may bypass us.
+    """
+    event_path=PICKUP_PATH
+    event_label='Eridium-only overlap calculation (cash expression referenced by decoded Eridium aspect)'
+
+    def __init__(self,scale,binding,hooks,context,weak,clock,thread,report,permission):
+        super().__init__(scale,binding,hooks,context,weak,clock,thread,report,permission)
+        self.names=(PICKUP_NAME,);self.hook_id=PICKUP_HOOK;self.label='Eridium overlap'
+
+    def pickup_witness(self,a,pawn):
+        from .loot_vacuum import PICKUP, ERIDIUM_SINGLE_STACK_BODY, pickup_body_witness, classify, active, level
+        if (a.Class._path_name()!=PICKUP or not active(a) or level(a)!=level(pawn)
+                or a.HasAuthority() is not True or a.Owner is not None
+                or a.RootPrimitiveComponent is None or identity(a.RootPrimitiveComponent.Outer)!=identity(a)
+                or a.UsableActorState.bInteractabilityLockedReplicated is not False):
+            raise ValueError('pickup not eligible')
+        witness=pickup_body_witness(a)
+        if len(witness)!=4 or witness[0]!=ERIDIUM_SINGLE_STACK_BODY or classify(a)!='eridium':
+            raise ValueError('not exact single-stack Eridium')
+        return witness
+
+    def event_pre(self,obj,args,ret,func):
+        if self.phase!='active' or self.stop_requested or self.fault:return None
+        if self.event is not None:
+            self.event=None;self.stop('nested pickup overlap');return None
+        try:
+            if self.thread()!=self.record[2] or not self.permission() or not self._registered() or self.clock()>=self.record[3]:
+                self.stop('pickup scope expired');return None
+            if (ret is not self.hooks.Unset or func.func._path_name()!=PICKUP_PATH
+                    or identity(func.func)!=self.binding.event_id
+                    or identity(obj.OnActorOverlap.func)!=self.binding.event_id):return None
+            (pc,pawn,world,ps),ids=self._scope()
+            if identity(args.OverlappedActor)!=identity(obj) or identity(args.OtherActor)!=ids[1]:return None
+            if identity(obj) in ids:return None
+            witness=self.pickup_witness(obj,pawn)
+            if self._scope()[1]!=ids or not self.permission():return None
+            self.event=(self.weak(obj),identity(obj),self.clock(),witness)
+        except Exception:self.event=None
+        return None
+
+    def gate(self):
+        if self.event is None:return False
+        try:
+            ref,token,when,witness=self.event;a=ref()
+            if (self.thread()!=self.record[2] or not 0<=self.clock()-when<=.25
+                    or a is None or identity(a)!=token):return False
+            return self.pickup_witness(a,self._scope()[0][1])==witness
+        except Exception:return False
+
+    def owner_allowed(self,owner):
+        return ContractRewardTrial.owner_allowed(self,owner)
+
+    def adjust(self,original,default,integer,func,name,owner):
+        # Preserve ambiguous fallback values instead of a second query; actual
+        # native formula may be overridden by a constant on the item base.
+        return return_value(original,default,self.selection,integer)

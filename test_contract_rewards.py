@@ -201,3 +201,100 @@ class KillXPTests(unittest.TestCase):
         with self.assertRaises(ValueError):self.C.KillXPBinding(self.f.funcs,FGbxDefPtr,self.f.attr)
     def test_failed_old_route_stays_disabled(self):
         m=self.f.base.m;seen=[];m.begin_contract_reward=lambda *args:seen.append(args);m.execute_activation(m.KILL_XP_EVENT_KEY,3.);self.assertEqual(seen,[('KillXP',3.)]);self.assertIn(m._PREVIEW_BY_KEY['progress_enemy_xp'],m._COMPACT_OPTIONS[1]);self.assertNotIn(m.KILL_XP_EVENT_KEY,m.REWARD_KEYS)
+
+
+class EridiumOverlapTests(unittest.TestCase):
+    def setUp(self):
+        import struct as binary
+        self.f=ContractRewardTests();self.f.setUp();self.addCleanup(self.f.doCleanups)
+        f=self.f;self.C=C=f.C;f.hooks.Type.POST_UNCONDITIONAL='post'
+        from bl4_custom_foundation import loot_vacuum as V
+        self.V=V
+        f.pawn.Outer=Node(Class=t('Level','/Script/Engine.Level'))
+        bodyclass=t('InventoryBodyData',V.DLC_BODY_TYPE)
+        body=Node(Name=V.ERIDIUM_SINGLE_STACK_BODY,Class=bodyclass,
+                  Outer=Node(Name=V.ERIDIUM_SINGLE_STACK_BODY.rpartition('.')[0],Class=Node(Name='/Script/CoreUObject.Package')))
+        a=self.a=Node(Class=t('InventoryPickup',V.PICKUP,p('BodyData','ZObjectProperty',PropertyClass=bodyclass)),
+                      BodyData=body,Outer=f.pawn.Outer,HasAuthority=lambda:True,Owner=None,bHidden=False,
+                      IsActorBeingDestroyed=lambda:False,UsableActorState=Node(bInteractabilityLockedReplicated=False))
+        a.RootPrimitiveComponent=Node(Outer=a)
+        a.AttractEffectComponent=Node(OverrideParameters=Node(ParameterData=binary.pack('<4f',.5,0.,1.,1.),SortedParameterOffsets=[Node(Name='User.Color',Offset=0)]))
+        outer=Node(Name=C.PICKUP_PATH.rsplit(':',1)[0]);fn=Node(Name='OnActorOverlap',Outer=outer,NumParams=2,_properties=lambda:[p(n,'ZObjectProperty',PropertyClass=Node(Name='/Script/Engine.Actor')) for n in ('OverlappedActor','OtherActor')]);fn._path_name=lambda:C.PICKUP_PATH
+        def event(*args):self.fail('native pickup must never be invoked')
+        event.func=fn;a.OnActorOverlap=event;f.funcs.append(fn)
+        ctx=t('ActorContextResolver','/Script/GbxEngine.ActorContextResolver')
+        f.attr.definitions[C.PICKUP_NAME]=Node(Context=Node(_type=ctx),Value=Node(_type=f.resolver,Expression=Node(_type=f.exp)))
+        f.binding=C.EridiumOverlapBinding(f.funcs,FGbxDefPtr,f.attr)
+        f.values={False:2.,True:2}
+    def lane(self):
+        f=self.f;return self.C.EridiumOverlapTrial(3.,f.binding,f.hooks,lambda:(f.pc,f.pawn,f.world,f.eligible),lambda o:lambda:o,lambda:f.now,lambda:f.tid,f.messages.append,lambda:f.allowed)
+    def start(self):
+        l=self.lane();self.assertTrue(l.begin(),self.f.messages);return l
+    def event(self,l,**kw):
+        f=self.f;a=self.a
+        return l.event_pre(kw.get('obj',a),Node(OverlappedActor=kw.get('overlap',a),OtherActor=kw.get('other',f.pawn)),kw.get('ret',f.hooks.Unset),kw.get('func',a.OnActorOverlap))
+    def getter(self,l,**kw):return self.f.pre(l,name=kw.pop('name',self.C.PICKUP_NAME),**kw)
+    def test_exact_pickup_only(self):
+        l=self.start();self.assertIsNone(self.getter(l));self.assertIsNone(self.event(l));self.assertEqual(self.getter(l),(self.f.hooks.Block,6.));l.event_post(self.a,None,None,self.a.OnActorOverlap);self.assertIsNone(self.getter(l));self.assertEqual(len(self.f.calls),1)
+    def test_integer_and_nested_bypass(self):
+        l=self.start();self.event(l);seen=[];self.f.on_call=lambda:seen.append(self.getter(l));self.assertEqual(self.getter(l,integer=True),(self.f.hooks.Block,6));self.assertEqual(seen,[None]);self.assertEqual(len(self.f.calls),1)
+    def test_cash_body_never_scales(self):
+        l=self.start();self.a.BodyData.Name=self.V.CASH_SINGLE_STACK_BODY;self.a.BodyData.Outer.Name=self.a.BodyData.Name.rpartition('.')[0];self.event(l);self.assertIsNone(self.getter(l));self.assertFalse(self.f.calls)
+    def test_foreign_overlap_or_recipient(self):
+        l=self.start()
+        for kwargs in ({'other':Node()},{'overlap':Node()},{'obj':Node()},{'ret':False}):
+            self.event(l,**kwargs);self.assertIsNone(self.getter(l))
+        self.assertFalse(self.f.calls)
+    def test_wrong_expression_and_owner_bypass(self):
+        l=self.start();self.event(l)
+        for name in ('calc_eridium_pickup','Att_PickupCash_Multiplier','Att_CombatXP_Multiplier'):
+            self.assertIsNone(self.getter(l,name=name))
+        for owner in (self.f.pc,self.f.pc.PlayerState,Node(),None):self.assertIsNone(self.getter(l,owner=owner))
+        self.assertFalse(self.f.calls)
+    def test_body_swap_mid_getter_returns_native(self):
+        l=self.start();self.event(l);self.f.on_call=lambda:setattr(self.a.BodyData,'Outer',Node(Name=self.a.BodyData.Outer.Name,Class=self.a.BodyData.Outer.Class));self.assertEqual(self.getter(l),(self.f.hooks.Block,2.));l.tick();self.assertFalse(self.f.hooks.entries)
+    def test_invalid_pickup_states(self):
+        l=self.start();a=self.a
+        for key,bad in (('Owner',Node()),('bHidden',True),('HasAuthority',lambda:False),('IsActorBeingDestroyed',lambda:True),('Outer',Node(Class=Node(Name='/Script/Engine.Level')))):
+            old=getattr(a,key);setattr(a,key,bad);self.event(l);self.assertIsNone(self.getter(l));setattr(a,key,old)
+        a.UsableActorState.bInteractabilityLockedReplicated=True;self.event(l);self.assertIsNone(self.getter(l));self.assertFalse(self.f.calls)
+    def test_missing_body_reflection(self):
+        l=self.start();self.a.Class._properties=lambda:[];self.event(l);self.assertIsNone(self.getter(l));self.assertFalse(self.f.calls)
+    def test_wrong_beam(self):
+        import struct
+        l=self.start();self.a.AttractEffectComponent.OverrideParameters.ParameterData=struct.pack('<4f',1.,1.,0.,1.);self.event(l);self.assertIsNone(self.getter(l));self.assertFalse(self.f.calls)
+    def test_nested_event_closes_scope(self):
+        l=self.start();self.event(l);self.event(l,other=Node());self.assertIsNone(self.getter(l));l.tick();self.assertFalse(self.f.hooks.entries)
+    def test_missing_post_and_expiry(self):
+        l=self.start();self.event(l);self.f.now=.26;self.assertIsNone(self.getter(l));l.tick();self.assertFalse(self.f.hooks.entries)
+    def test_permission_change_mid_getter(self):
+        l=self.start();self.event(l);self.f.on_call=lambda:setattr(self.f,'allowed',False);self.assertEqual(self.getter(l),(self.f.hooks.Block,2.));l.tick();self.assertFalse(self.f.hooks.entries)
+    def test_fallback_preserved(self):
+        l=self.start();self.event(l);self.assertEqual(self.getter(l,default=2.),(self.f.hooks.Block,2.));self.assertEqual(l.count,0)
+    def test_bad_event_signature(self):
+        self.a.OnActorOverlap.func.NumParams=3
+        with self.assertRaises(ValueError):self.C.EridiumOverlapBinding(self.f.funcs,FGbxDefPtr,self.f.attr)
+    def test_partial_registration_cleanup(self):
+        self.f.hooks.fail_on=self.C.PICKUP_PATH;l=self.lane();self.assertFalse(l.begin());self.assertFalse(self.f.hooks.entries)
+    def test_real_factory_and_stop(self):
+        import sys,threading,time
+        from unittest.mock import patch
+        f=self.f;m=f.base.m;h=f.hooks;h.entries[(m._MONITOR_PATH,h.Type.POST_UNCONDITIONAL,m._MONITOR_ID)]='monitor'
+        sdk=Node(hooks=h,unreal=Node(FGbxDefPtr=FGbxDefPtr,WeakPointer=lambda o:lambda:o),find_all=lambda cls,exact=False:[f.attr] if cls=='ScriptStruct' else f.funcs)
+        for name,fn in zip(self.C.GETTERS,f.funcs):fn.Name=name;fn._path_name=lambda n=name:self.C.LIB+n
+        m.bound_session=lambda _:'scope';m.current_session=lambda _:(f.pc,f.pawn,f.world,f.eligible)
+        m._monitor_registered=True;m._monitor_thread=threading.get_ident();m._monitor_seen=time.monotonic();m._offline_confirmed=True;m.report_live=f.messages.append
+        with patch.dict(sys.modules,{'unrealsdk':sdk}):
+            m.execute_activation(m.ERIDIUM_OVERLAP_KEY,3.);l=m._health_pulse;self.assertTrue(m.health_active(),f.messages);self.event(l);self.assertEqual(self.getter(l),(h.Block,6.));l.event_post(self.a,None,None,self.a.OnActorOverlap);m.stop_health_pulse('restore');l.tick();self.assertFalse(m.health_active());self.assertEqual(len(h.entries),1)
+
+    def test_post_mid_calculation_preserves_native(self):
+        l=self.start();self.event(l);self.f.on_call=lambda:l.event_post(self.a,None,None,self.a.OnActorOverlap);self.assertEqual(self.getter(l),(self.f.hooks.Block,2.));l.tick();self.assertFalse(self.f.hooks.entries)
+    def test_foreign_event_hook_preserved(self):
+        h=self.f.hooks;key=(self.C.PICKUP_PATH,h.Type.PRE,self.C.PICKUP_HOOK);h.entries[key]='foreign';l=self.lane();self.assertFalse(l.begin());self.assertEqual(h.entries,{key:'foreign'})
+
+
+class EridiumOverlapUI(SimpleF8):
+    def test_existing_eridium_slider_and_specific_action(self):
+        m=self.m;m._category=1;m._compact_view=True;m._PREVIEW_BY_KEY['progress_eridium'].value=3.
+        seen=[];m.activate_feature=lambda *args:seen.append(args)
+        labels=self.render(clicks=['Test native Eridium pickup calculation (30 sec)']);self.assertIn('Test native Eridium pickup calculation (30 sec)',labels);self.assertIn('Test contract Eridium calculation (30 sec)',labels);self.assertEqual(seen,[(m.ERIDIUM_OVERLAP_KEY,3.)]);self.assertNotIn(m.ERIDIUM_OVERLAP_KEY,m.REWARD_KEYS)
