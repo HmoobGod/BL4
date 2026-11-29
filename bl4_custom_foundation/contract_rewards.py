@@ -982,3 +982,140 @@ class DedicatedDropTrial(KillXPTrial):
         # convert them, activate a zero-probability pool or scale a fallback.
         if integer or not math.isfinite(original) or not 0.<original<1. or original==default:return original
         return min(1.,original*self.selection)
+
+# Ordinary enemy gear pool probabilities are direct Table_EnemyDrops cells,
+# not named attributes. Never touch its XP, currency/ammo or weighted counts.
+WORLD_TABLE='Table_EnemyDrops'
+WORLD_ROWS=frozenset(('Chump','Normal','Elite','Badass','BadassCorrupt','BadassSuper','Loot','BossMini','Boss','BossRaid','BossVault'))
+WORLD_COLUMNS=frozenset(('Guns_Probability_38_5EF9B63146C6680F186B26BEFBA2B37B',
+    'Shields_Probability_39_4107553C467AC84EBC22B5B9AAFF63AE',
+    'GrenadesOrGadgets_Probability_40_C486186142A48F92B82784916D0F37BE',
+    'RepKits_Probability_54_DD40BF4C4351E5D23C00C49A21896474',
+    'Enhancements_Probability_56_6BB8F5284AB8949E3AFF8C944834912B',
+    'ClassMods_Probability_58_8EABD0B04173DF56608A6C86593A99B7'))
+WORLD_TABLE_TYPE='/Script/GbxEngine.GbxUEDataTableDef'
+WORLD_HANDLE='/Script/GbxEngine.DataTableValueHandle'
+WORLD_PARAM='/Script/GbxEngine.GbxParam'
+WORLD_GET='/Script/GbxEngine.GbxDataTableFunctionLibrary:GetDataTableValueFromHandle'
+WORLD_READ='/Script/GbxEngine.GbxParamBlueprintLibrary:GetGbxParam_Float'
+WORLD_MAKE='/Script/GbxEngine.GbxParamBlueprintLibrary:Conv_FloatToGbxParam'
+WORLD_HOOK='bl4_custom_world_gear_probability_r63'
+
+
+class WorldDropBinding:
+    """Exact reflected table getter and native param conversion only.
+
+    FGbxParam is opaque. Never inspect or construct its storage manually.
+    The original native result is retained if conversion or scope fails.
+    """
+    def __init__(self,functions,def_type,table_struct,wrapped_type):
+        self.def_type,self.table_struct,self.wrapped_type=def_type,table_struct,wrapped_type
+        if table_struct._path_name()!=WORLD_TABLE_TYPE:raise ValueError('wrong table definition type')
+        self.names=(WORLD_TABLE,)
+        self.bound={};self.fn_ids={};self.param_type=None;self.handle_type=None
+        signatures={
+            WORLD_GET:(('ValueHandle','ZStructProperty',WORLD_HANDLE),('ContextSource','ZObjectProperty','/Script/CoreUObject.Object'),('ReturnValue','ZStructProperty',WORLD_PARAM)),
+            WORLD_READ:(('GbxParam','ZStructProperty',WORLD_PARAM),('Context','ZObjectProperty','/Script/CoreUObject.Object'),('ReturnValue','ZFloatProperty','')),
+            WORLD_MAKE:(('Value','ZFloatProperty',''),('ReturnValue','ZStructProperty',WORLD_PARAM))}
+        for path,sig in signatures.items():
+            matches=[f for f in functions if f._path_name()==path]
+            if len(matches)!=1:raise ValueError('world loot API unavailable: '+path)
+            fn=matches[0];ps=tuple(fn._properties())
+            if fn.Outer._path_name()!=path.rsplit(':',1)[0] or fn.NumParams!=len(sig) or len(ps)!=len(sig):raise ValueError('world loot API signature mismatch')
+            for p,(name,kind,typ) in zip(ps,sig,strict=True):
+                if str(p.Name)!=name or type(p).__name__!=kind or p.ArrayDim!=1:raise ValueError('world loot API parameter mismatch')
+                if kind=='ZStructProperty':
+                    if p.Struct._path_name()!=typ:raise ValueError('world loot struct mismatch')
+                    field='param_type' if typ==WORLD_PARAM else 'handle_type'
+                    old=getattr(self,field)
+                    if old is not None and identity(old)!=identity(p.Struct):raise ValueError('world loot struct alias mismatch')
+                    setattr(self,field,p.Struct)
+                elif kind=='ZObjectProperty' and p.PropertyClass._path_name()!=typ:raise ValueError('world loot context mismatch')
+            obj=fn.Outer.ClassDefaultObject;bound=getattr(obj,path.rsplit(':',1)[1])
+            if identity(bound.func)!=identity(fn) or bound.func._path_name()!=path:raise ValueError('world loot binding mismatch')
+            self.bound[path]=(obj,bound);self.fn_ids[path]=identity(fn)
+        self.apis={WORLD_GET:(self.fn_ids[WORLD_GET],identity(self.bound[WORLD_GET][0]),False)}
+        fs=[f for f in functions if f._path_name()==DROP_PATH]
+        if len(fs)!=1:raise ValueError('exact DropLoot unavailable')
+        f=fs[0]
+        if f.Outer._path_name()!=DROP_PATH.rsplit(':',1)[0] or f.NumParams!=0 or tuple(f._properties()):raise ValueError('DropLoot signature mismatch')
+        self.event_id=identity(f)
+        self.definition(WORLD_TABLE)
+
+    def definition(self,name):
+        if name!=WORLD_TABLE:raise ValueError('unsupported world loot table')
+        dt=self.def_type(name,self.table_struct,True)
+        return self.table_token(dt)
+
+    def table_token(self,dt):
+        if type(dt) is not self.def_type or dt._name!=WORLD_TABLE or identity(dt._type)!=identity(self.table_struct):raise ValueError('unresolved world loot table')
+        return (identity(dt),identity(dt._type))
+
+    def cell(self,h):
+        if type(h) is not self.wrapped_type or identity(h._type)!=identity(self.handle_type):raise ValueError('world loot handle mismatch')
+        prop(h._type,'DataTable','ZGbxDefPtrProperty')
+        for name in ('RowName','ColumnName'):prop(h._type,name,'ZNameProperty')
+        row,col=h.RowName,h.ColumnName
+        if type(row) is not str or type(col) is not str or row not in WORLD_ROWS or col not in WORLD_COLUMNS:return None
+        if type(h.DataTable) is not self.def_type or h.DataTable._name!=WORLD_TABLE:return None
+        return (self.table_token(h.DataTable),row,col)
+
+    def param(self,v):
+        if type(v) is not self.wrapped_type or identity(v._type)!=identity(self.param_type):raise ValueError('unexpected native world loot param')
+        return v
+
+    def converter(self,path):
+        obj,bound=self.bound[path]
+        live=getattr(obj,path.rsplit(':',1)[1])
+        if identity(live.func)!=self.fn_ids[path] or live.func._path_name()!=path:raise ValueError('world loot converter changed')
+        return live
+
+
+class WorldDropTrial(DedicatedDropTrial):
+    """Separate ordinary gear pool chance, no roll, spawn or table edit."""
+    event_label='ordinary gear probability inside natural local DropLoot'
+    def __init__(self,scale,*args):
+        super().__init__(scale,*args)
+        self.hook_id=WORLD_HOOK;self.label='ordinary gear drop probability'
+
+    def valid(self,cell,handle,owner):
+        return (not self.stop_requested and self.permission() and self.clock()<self.record[3]
+                and self._registered() and self.owner_allowed(owner)
+                and self.binding.cell(handle)==cell and cell[0]==self.defs[WORLD_TABLE]
+                and self.binding.definition(WORLD_TABLE)==cell[0])
+
+    def pre(self,path,obj,args,ret,func):
+        if (self.record is None or self.phase!='active' or self.stop_requested or self.busy
+                or self.fault or not self.gate() or ret is not self.hooks.Unset):return None
+        try:
+            if path!=WORLD_GET or func.func._path_name()!=path or (identity(func.func),identity(obj))!=self.binding.apis[path][:2]:return None
+            handle,owner=args.ValueHandle,args.ContextSource
+            cell=self.binding.cell(handle)
+            if cell is None or not self.valid(cell,handle,owner):return None
+        except Exception:
+            self.stop('world loot validation failed');return None
+        self.busy=True;original=None
+        try:
+            with self.hooks.prevent_hooking_direct_calls():
+                original=self.binding.param(func(handle,owner))
+                if not self.valid(cell,handle,owner):raise ValueError('world loot scope changed after read')
+                read=self.binding.converter(WORLD_READ)
+                n=read(original,owner)
+                if type(n) is not float or not math.isfinite(n) or not 0.<n<1.:return self.hooks.Block,original
+                if not self.valid(cell,handle,owner):raise ValueError('world loot scope changed after conversion')
+                target=min(1.,n*self.selection)
+                make=self.binding.converter(WORLD_MAKE)
+                adjusted=self.binding.param(make(target))
+                if not self.valid(cell,handle,owner):raise ValueError('world loot scope changed after construction')
+                witness=self.binding.converter(WORLD_READ)(adjusted,owner)
+                if type(witness) is not float or not math.isclose(witness,target,rel_tol=1e-6,abs_tol=1e-7):raise ValueError('world loot conversion roundtrip mismatch')
+                if not self.valid(cell,handle,owner):raise ValueError('world loot scope changed before return')
+            self.count+=1
+            return self.hooks.Block,adjusted
+        except Exception:
+            self.stop('world loot calculation rejected')
+            # Preserve the original native result if it was returned correctly.
+            # No second explicit native call, no shared mutation.
+            if original is not None:return self.hooks.Block,original
+            self.fault=True;return None
+        finally:self.busy=False
