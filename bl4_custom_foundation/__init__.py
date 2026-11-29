@@ -605,7 +605,7 @@ def draw():
         ui.text_wrapped('Experimental second-jump velocity only; actual height unverified. Land before use; toggle lane to rearm after changing scale. First jump and shared goals unchanged.')
     if _category == 5:
         panels = visible_action_panels(ui, 5, ('Loot Vacuum', 'Automatic reload'))
-        ui.text_wrapped('Automation: movement, elemental, rarity weights and selected recovery fields compatible. Vacuum settings save automatically and update the active lease. Reload waits for a supported loaded idle gun and reserve, including after weapon/mode swaps. Empty guns need a normal reload first; unsupported guns stop the lane. Toggle a stopped lane off/on to rearm.')
+        ui.text_wrapped('Automation: movement, elemental, rarity weights and selected recovery fields compatible. Vacuum settings save automatically and update the active lease. Reload waits for a supported idle gun and reserve, including already-empty magazines after weapon/mode swaps or ammo recovery. Unsupported guns stop the lane. Toggle a stopped lane off/on to rearm.')
         for kind, option in AUTOMATION_OPTIONS.items():
             if kind not in ('vacuum','gear_pickup','reload') or ('Loot Vacuum' if kind in ('vacuum','gear_pickup') else 'Automatic reload') not in panels: continue
             draw_feature_toggle(ui,option)
@@ -3337,7 +3337,7 @@ def automation_tick():
                 elif kind in NATIVE_AUTO_OPTIONS:
                     _automation_status[kind]='Native '+lease.phase+' (gameplay unverified)'
                 elif kind=='reload' and hasattr(lease,'swap_paused'):
-                    _automation_status[kind] = 'Waiting for supported loaded idle gun and reserve' if lease.swap_paused or lease.reserve_paused else 'Armed (gameplay unverified)'
+                    _automation_status[kind] = 'Waiting for supported idle gun and reserve' if lease.swap_paused or lease.reserve_paused else 'Armed (gameplay unverified)'
                 elif kind=='skill_duration' and getattr(lease,'event_class',None) is not None:
                     _automation_status[kind] = 'Observed Cross-Fire active (gameplay unverified)' if lease.event_active else 'Waiting for a new local Cross-Fire activation'
                 elif kind in SKILL_FOLLOW and getattr(lease,'follow',False):

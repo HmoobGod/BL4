@@ -72,7 +72,7 @@ class ReloadAssist:
         self.recent=deque();self.swap_paused=False;self.reserve_paused=False
         self.event_live=lambda:False;self.event_start=None;self.event_complete=False;self.event_busy=False
         self._outstanding={}
-        self.previous=None;self.empty_seen=False;self.waiting=False;self.saw_reload=False;self.completed=0;self.completion_samples=0;self.completion_deadline=0
+        self.previous=None;self.empty_seen=False;self.idle_empty=False;self.waiting=False;self.saw_reload=False;self.completed=0;self.completion_samples=0;self.completion_deadline=0
 
     def reset_event(self):
         self.event_start=None;self.event_complete=False
@@ -222,13 +222,13 @@ class ReloadAssist:
                 else:
                     objs,key,_,loaded,_,reserve,state=self.resolve()
                     if key[0][:3]!=tuple(identity(o) for o in owner):raise ValueError('session changed during arm')
-                    waiting=state!='Active' or not loaded or min(reserve)<=0
+                    waiting=state!='Active' or min(reserve)<=0
                 if tuple(identity(o) for o in self.session_owner())!=key[0][:3]:raise ValueError('session changed during arm')
             else:
                 objs,key,_,loaded,_,reserve,state=self.resolve()
                 if state!='Active' or not loaded or min(reserve)<=0:raise ValueError('arm with idle loaded gun and reserve ammo')
             now=self.clock();self.record=(tuple(self.weak(o) for o in objs),key,self.thread(),float("inf") if self.session_mode else now+30,now+.1)
-            self.previous=None if waiting else loaded;self.empty_seen=False
+            self.previous=None if waiting else loaded;self.empty_seen=False;self.idle_empty=False
             self.waiting=False;self.saw_reload=False;self.completed=0;self.completion_samples=0;self.completion_deadline=0
             self.reset_event();self._outstanding.clear();self.recent.clear();self.swap_paused=waiting;self.reserve_paused=False
         except Exception as e:self.report('HOLD: auto reload '+str(e)[:120]);return False
@@ -236,13 +236,13 @@ class ReloadAssist:
 
     def stop(self,reason):
         if self.record is not None:
-            self.record=None;self.previous=None;self.empty_seen=False;self.reset_event();self._outstanding.clear()
+            self.record=None;self.previous=None;self.empty_seen=False;self.idle_empty=False;self.reset_event();self._outstanding.clear()
             self.report('STOP: auto reload '+reason+'; an already started normal reload is not cancelled')
 
     def session_sample(self, snapshot):
         """Only retarget between requests, in the same weakly pinned player/session.
         A pending transition suppresses all requests; a replacement must be idle
-        and loaded. Never transfer an empty-magazine or completion witness.
+        with confirmed reserve. Never transfer an empty-magazine or completion witness.
         """
         refs,key,tid,end,due=snapshot
         pc,pawn,state,ok=self.context()
@@ -258,7 +258,7 @@ class ReloadAssist:
                 if not self.track_outstanding_on_swap:raise ValueError('swap during unconfirmed reload')
                 self._park_outstanding(refs,key)
             if self.record is snapshot:
-                self.swap_paused=True;self.previous=None;self.empty_seen=False
+                self.swap_paused=True;self.previous=None;self.empty_seen=False;self.idle_empty=False
                 self.record=(refs,key,tid,end,self.clock()+.1)
             return None
         sample=self.resolve(check_weapon=False)
@@ -296,15 +296,15 @@ class ReloadAssist:
                 self.waiting=True;self.saw_reload=parked['saw_reload']
                 self.completion_deadline=parked['deadline']
                 self.event_start=parked['event_start'];self.event_complete=parked['event_complete']
-                self.completion_samples=0;self.previous=None;self.empty_seen=False
+                self.completion_samples=0;self.previous=None;self.empty_seen=False;self.idle_empty=False
                 self.swap_paused=False;self.reserve_paused=False
                 self.report('EXPERIMENT: restored outstanding reload receipt on original weapon')
                 return None
-            ready=native_state=='Active' and loaded>0 and min(reserve)>0
+            ready=native_state=='Active' and min(reserve)>0
             self.record=(new_refs,fresh_key,tid,end,self.clock()+.1)
-            self.previous=None;self.empty_seen=False;self.swap_paused=not ready;self.reserve_paused=False
-            if ready:self.report('EXPERIMENT: supported idle weapon admitted; awaiting fresh positive magazine sample')
-            elif changed:self.report('PAUSE: supported replacement not ready; waiting for loaded idle magazine and reserve')
+            self.previous=None;self.empty_seen=False;self.idle_empty=False;self.swap_paused=not ready;self.reserve_paused=False
+            if ready:self.report('EXPERIMENT: supported idle weapon admitted; awaiting fresh magazine sample')
+            elif changed:self.report('PAUSE: supported replacement not ready; waiting for idle magazine and reserve')
             return None
         return sample
 
@@ -327,14 +327,14 @@ class ReloadAssist:
             if min(reserve)<=0 and not (self.session_mode and (self.waiting or state=='Reloading')):
                 if not self.session_mode or self.waiting or state not in ('Active','Using','Firing'):
                     self.stop('no confirmed reserve');return
-                if not self.reserve_paused:self.report('PAUSE: no confirmed reserve; waiting for ammo and a fresh loaded idle sample')
-                self.reserve_paused=True;self.previous=None;self.empty_seen=False;return
+                if not self.reserve_paused:self.report('PAUSE: no confirmed reserve; waiting for ammo and a fresh idle sample')
+                self.reserve_paused=True;self.previous=None;self.empty_seen=False;self.idle_empty=False;return
             if self.reserve_paused:
                 if state not in ('Active','Using','Firing','Reloading'):
                     self.stop('unsupported state during reserve recovery');return
-                if state=='Active' and loaded>0:
-                    self.reserve_paused=False;self.previous=loaded;self.empty_seen=False
-                    self.report('EXPERIMENT: reserve recovered with positive idle magazine; new cycle armed')
+                if state=='Active':
+                    self.reserve_paused=False;self.previous=loaded;self.empty_seen=False;self.idle_empty=False
+                    self.report('EXPERIMENT: reserve recovered with idle magazine; new cycle armed')
                 return
             if self.waiting:
                 if now>=self.completion_deadline:
@@ -349,23 +349,32 @@ class ReloadAssist:
                 self.completion_samples+=1
                 if self.completion_samples>=2:
                     self.waiting=False;self.reset_event();self.reserve_paused=self.session_mode and min(reserve)<=0
-                    self.previous=None if self.reserve_paused else loaded;self.empty_seen=False
+                    self.previous=None if self.reserve_paused else loaded;self.empty_seen=False;self.idle_empty=False
                     self.report('PAUSE: reload completed; reserve exhausted' if self.reserve_paused else 'EXPERIMENT: reload state and positive idle magazine observed; new cycle armed')
                 return
             if self.session_mode and state=='Reloading':
                 # A manual/native reload is already underway. Observe, never dispatch.
                 self.reset_event();self.waiting=True;self.saw_reload=True;self.completion_samples=0
                 self.completion_deadline=min(end,now+10.)
-                self.previous=None;self.empty_seen=False
+                self.previous=None;self.empty_seen=False;self.idle_empty=False
                 self.report('EXPERIMENT: external reload observed; waiting for native completion')
                 return
             if state not in ('Active','Using','Firing'):
                 self.stop('native reload or other state transition');return
             if loaded>0:
-                self.previous=loaded;self.empty_seen=False;return
+                self.previous=loaded;self.empty_seen=False;self.idle_empty=False;return
             if self.previous and loaded==0:
-                self.empty_seen=True;self.previous=0;return
-            if not self.empty_seen or state!='Active':return
+                self.empty_seen=True;self.previous=0;self.idle_empty=False;return
+            # Session-only bootstrap: an already empty ordinary weapon with
+            # confirmed reserve is a legitimate normal reload request. Require
+            # two consecutive idle samples in the same admitted scope, never
+            # transfer a witness across swap, reserve loss or native reload.
+            if state!='Active':
+                self.idle_empty=False;return
+            if not self.empty_seen:
+                if not self.session_mode:return
+                if not self.idle_empty:
+                    self.idle_empty=True;return
             if self.session_mode:
                 while self.recent and self.recent[0]<=now-30:self.recent.popleft()
                 if len(self.recent)>=10:return
@@ -395,7 +404,7 @@ class ReloadAssist:
                     self.stop('final original reload scope or magazine changed');return
             except Exception as e:self.stop(str(e)[:120]);return
             # Keep the lease active and busy during dispatch; reentrant ticks cannot repeat it.
-            self.empty_seen=False;self.previous=0
+            self.empty_seen=False;self.previous=0;self.idle_empty=False
             try:
                 if self.continuous:
                     self.reset_event();self.waiting=True;self.saw_reload=False;self.completion_samples=0
