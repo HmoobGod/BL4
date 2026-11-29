@@ -21,6 +21,7 @@ RELOAD_TRIAL_KEY = 'native_weapon_reload'
 FIRE_RATE_TRIAL_KEY = 'native_weapon_fire_rate'
 KILL_XP_EVENT_KEY = 'kill_xp_event'
 DIFFICULTY_XP_EVENT_KEY = 'difficulty_xp_event'
+ENEMY_BASE_XP_EVENT_KEY = 'enemy_base_xp_event'
 ERIDIUM_OVERLAP_KEY = 'eridium_overlap_event'
 INDEPENDENT_CURRENCY_KEY = 'independent_currency_event'
 ADDITIONAL_LUCK_KEY = 'additional_luck_category'
@@ -793,6 +794,9 @@ def draw():
                     ui.text_wrapped('Alternative difficulty-column XP calculation: requires matching native effective XP readback; actual earned XP and raw bonus convention unverified.')
                     if ui.button('Test difficulty-table XP (30 sec)'):
                         activate_feature(DIFFICULTY_XP_EVENT_KEY,displayed_selection(o))
+                    ui.text_wrapped('Separate base enemy XP calculation, only during your native kill award; actual earned XP unverified.')
+                    if ui.button('Test base enemy XP (30 sec)'):
+                        activate_feature(ENEMY_BASE_XP_EVENT_KEY,displayed_selection(o))
                 continue
             if not health_fault() and not health_active() and auto_master.value is not True and ui.button('Test earned '+selected.display_name+' (30 sec)##reward_'+key):
                 activate_feature(key, displayed_selection(selected))
@@ -1527,14 +1531,14 @@ def begin_blackboard_reward(key, selection):
 
 def begin_contract_reward(kind, selection):
     global _health_pulse
-    from .contract_rewards import ContractBinding, ContractRewardTrial, KillXPBinding, KillXPTrial, DifficultyXPBinding, DifficultyXPTrial, EridiumOverlapBinding, EridiumOverlapTrial, IndependentCurrencyTrial, MissionTableBinding, MissionTableTrial, DEF, GETTERS
+    from .contract_rewards import ContractBinding, ContractRewardTrial, KillXPBinding, KillXPTrial, DifficultyXPBinding, DifficultyXPTrial, EnemyBaseXPBinding, EnemyBaseXPTrial, EridiumOverlapBinding, EridiumOverlapTrial, IndependentCurrencyTrial, MissionTableBinding, MissionTableTrial, DEF, GETTERS
     if health_fault() or health_active() or _automation_leases or (_controller is not None and (_controller.records or _controller.fault)):
         raise ValueError('restore existing features before contract reward calculation trial')
     sdk=sys.modules['unrealsdk'];u=sdk.unreal;hooks=sdk.hooks
     defs=[d for d in sdk.find_all('ScriptStruct',exact=False) if d._path_name()==DEF]
     if len(defs)!=1:raise ValueError('native attribute definition struct unavailable')
-    fs=[f for f in sdk.find_all('Function',exact=False) if str(f.Name) in GETTERS or (kind in ('KillXP','DifficultyXP') and str(f.Name)=='AwardKillExperienceToParty') or (kind in ('EridiumOverlap','IndependentCurrency') and str(f.Name)=='OnActorOverlap')]
-    binding=MissionTableBinding(fs,u.FGbxDefPtr,defs[0],u.FGameDataHandle) if kind in ('MissionExperience','MissionEridium') else ({'KillXP':KillXPBinding,'DifficultyXP':DifficultyXPBinding,'EridiumOverlap':EridiumOverlapBinding,'IndependentCurrency':EridiumOverlapBinding}.get(kind,ContractBinding))(fs,u.FGbxDefPtr,defs[0]);session=bound_session(sdk)
+    fs=[f for f in sdk.find_all('Function',exact=False) if str(f.Name) in GETTERS or (kind in ('KillXP','DifficultyXP','EnemyBaseXP') and str(f.Name)=='AwardKillExperienceToParty') or (kind in ('EridiumOverlap','IndependentCurrency') and str(f.Name)=='OnActorOverlap')]
+    binding=EnemyBaseXPBinding(fs,u.FGbxDefPtr,defs[0],u.FGameDataHandle) if kind=='EnemyBaseXP' else MissionTableBinding(fs,u.FGbxDefPtr,defs[0],u.FGameDataHandle) if kind in ('MissionExperience','MissionEridium') else ({'KillXP':KillXPBinding,'DifficultyXP':DifficultyXPBinding,'EridiumOverlap':EridiumOverlapBinding,'IndependentCurrency':EridiumOverlapBinding}.get(kind,ContractBinding))(fs,u.FGbxDefPtr,defs[0]);session=bound_session(sdk)
     def permitted():
         return (mod.is_enabled is True and _offline_confirmed and auto_master.value is not True and not _auto_owned
                 and not _automation_leases and not conflicting_mods() and _monitor_registered
@@ -1542,7 +1546,7 @@ def begin_contract_reward(kind, selection):
                 and _monitor_thread==threading.get_ident() and time.monotonic()-_monitor_seen<=2.
                 and hooks.has_hook(_MONITOR_PATH,hooks.Type.POST_UNCONDITIONAL,_MONITOR_ID) is True)
     args=(selection,binding,hooks,lambda:current_session(session),u.WeakPointer,time.monotonic,threading.get_ident,report_live,permitted)
-    _health_pulse=KillXPTrial(*args) if kind=='KillXP' else DifficultyXPTrial(*args) if kind=='DifficultyXP' else EridiumOverlapTrial(*args) if kind=='EridiumOverlap' else IndependentCurrencyTrial(*args) if kind=='IndependentCurrency' else MissionTableTrial(kind.removeprefix('Mission'),*args) if kind in ('MissionExperience','MissionEridium') else ContractRewardTrial(kind,*args)
+    _health_pulse=KillXPTrial(*args) if kind=='KillXP' else DifficultyXPTrial(*args) if kind=='DifficultyXP' else EnemyBaseXPTrial(*args) if kind=='EnemyBaseXP' else EridiumOverlapTrial(*args) if kind=='EridiumOverlap' else IndependentCurrencyTrial(*args) if kind=='IndependentCurrency' else MissionTableTrial(kind.removeprefix('Mission'),*args) if kind in ('MissionExperience','MissionEridium') else ContractRewardTrial(kind,*args)
     _health_pulse.begin()
 
 
@@ -1911,7 +1915,7 @@ def activate_feature(key, selection):
             raise ValueError('fault latched; exit game')
         if health_active():
             raise ValueError('stop isolated health recovery first')
-        if key in REWARD_KEYS | CONTRACT_KEYS.keys() | {KILL_XP_EVENT_KEY,DIFFICULTY_XP_EVENT_KEY,ERIDIUM_OVERLAP_KEY,INDEPENDENT_CURRENCY_KEY,ADDITIONAL_LUCK_KEY} | CATEGORY_DAMAGE_KEYS | {MELEE_TRIAL_KEY,GUN_TRIAL_KEY,RELOAD_TRIAL_KEY,FIRE_RATE_TRIAL_KEY,'native_rate_gear_luck','native_rate_health','native_rate_cooldown','native_rate_duration','native_rate_missing_health','native_rate_shield_idle_rate','native_rate_shield_idle_delay','health_pulse','health_overtime','health_regen_native','shield_regen_native','shield_pulse','skill_cooldown','skill_duration','repair_assist','repair_assist_continuous','reload_assist','reload_continuous','loot_vacuum','loot_vacuum_continuous'} and _controller is not None and _controller.records:
+        if key in REWARD_KEYS | CONTRACT_KEYS.keys() | {KILL_XP_EVENT_KEY,DIFFICULTY_XP_EVENT_KEY,ENEMY_BASE_XP_EVENT_KEY,ERIDIUM_OVERLAP_KEY,INDEPENDENT_CURRENCY_KEY,ADDITIONAL_LUCK_KEY} | CATEGORY_DAMAGE_KEYS | {MELEE_TRIAL_KEY,GUN_TRIAL_KEY,RELOAD_TRIAL_KEY,FIRE_RATE_TRIAL_KEY,'native_rate_gear_luck','native_rate_health','native_rate_cooldown','native_rate_duration','native_rate_missing_health','native_rate_shield_idle_rate','native_rate_shield_idle_delay','health_pulse','health_overtime','health_regen_native','shield_regen_native','shield_pulse','skill_cooldown','skill_duration','repair_assist','repair_assist_continuous','reload_assist','reload_continuous','loot_vacuum','loot_vacuum_continuous'} and _controller is not None and _controller.records:
             raise ValueError('restore active modifiers before isolated health recovery')
         if not mod.is_enabled:
             raise ValueError('mod disabled')
@@ -1946,6 +1950,9 @@ def execute_activation(key, selection):
     # Called exclusively by monitor_tick after the explicit queued F8 action.
     if key == FAILED_XP_KEY:
         raise ValueError(FAILED_XP_REASON)
+    if key == ENEMY_BASE_XP_EVENT_KEY:
+        begin_contract_reward('EnemyBaseXP',selection)
+        return
     if key == DIFFICULTY_XP_EVENT_KEY:
         begin_contract_reward('DifficultyXP',selection)
         return

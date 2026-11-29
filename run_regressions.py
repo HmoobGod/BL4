@@ -427,6 +427,10 @@ from test_mission_table_rewards import MissionTableTests
 for name in MissionTableTests.__dict__:
     if name.startswith('test_'):
         t=MissionTableTests(name);unique[t.id()]=t
+from test_enemy_base_xp import EnemyBaseXPTests
+for name in EnemyBaseXPTests.__dict__:
+    if name.startswith('test_'):
+        t=EnemyBaseXPTests(name);unique[t.id()]=t
 assert all(not isinstance(t,unittest.loader._FailedTest) for t in unique.values())
 result=unittest.TextTestRunner(verbosity=2).run(unittest.TestSuite(unique.values()))
 raise SystemExit(not result.wasSuccessful())

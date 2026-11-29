@@ -700,3 +700,101 @@ class MissionTableTrial(ContractRewardTrial):
         self.names=tuple(n for n,(r,c) in MISSION_DEFS.items() if r.endswith('_'+kind))
         self.hook_id='bl4_custom_mission_table_r63'
         self.label='mission table '+kind
+
+# Separate enemy base calculation: no enemy attribute or health writes.
+ENEMY_BASE_XP_NAME = 'Att_Calc_EnemyExperienceFormula'
+ENEMY_BASE_XP_HOOK = 'bl4_custom_enemy_base_xp_r63'
+ENEMY_XP_LEVEL = 'Att_ActorExperienceLevel'
+ENEMY_XP_RANK = 'Att_EnemyTagExperienceMultiplier'
+
+class EnemyBaseXPBinding(KillXPBinding):
+    """Validate the decoded five-input balance formula, not a player multiplier."""
+    def __init__(self, functions, def_type, def_struct, handle_type):
+        super().__init__(functions, def_type, def_struct)
+        self.handle_type=handle_type
+
+    def _def(self,name):
+        d=self.def_type(name,self.def_struct,True)
+        if type(d) is not self.def_type or d._name!=name or identity(d._type)!=identity(self.def_struct):
+            raise ValueError('unresolved enemy XP definition')
+        for k in ('Context','Value'):prop(d._type,k,'ZGbxInlineStructProperty')
+        return d
+
+    @staticmethod
+    def _null_context(c):
+        return c is None or (hasattr(c,'_type') and c._type is None)
+
+    def _initializer(self, v, field, attr, constant):
+        i=struct(v,field,'/Script/GbxEngine.GbxAttributeInit')
+        dt=struct(i,'DataTableValue','/Script/GbxEngine.DataTableValueHandle')
+        prop(dt._type,'DataTable','ZGbxDefPtrProperty')
+        for k in ('RowName','ColumnName'):prop(dt._type,k,'ZNameProperty')
+        d=dt.DataTable
+        if type(d) is not self.def_type or d._name!='None' or d._type is not None or str(dt.RowName)!='None' or str(dt.ColumnName)!='None':
+            raise ValueError('unexpected enemy XP table input')
+        prop(i._type,'attribute','ZGameDataHandleProperty');h=i.attribute
+        if (type(h) is not self.handle_type or h._name!=attr or type(h._type_handle) is not int
+                or (h._type_handle!=0 if attr=='None' else not 0<h._type_handle<=0xffffffff)):
+            raise ValueError('enemy XP input identity mismatch')
+        for k in ('constant','PostScale'):prop(i._type,k,'ZFloatProperty')
+        if (type(i.constant) is not float or not math.isfinite(i.constant) or
+                (constant is not None and i.constant!=constant) or
+                type(i.PostScale) is not float or i.PostScale!=1.):
+            raise ValueError('enemy XP initializer differs from decoded formula')
+        return (identity(i._type),identity(dt._type),h._name,h._type_handle,i.constant,i.PostScale)
+
+    def definition(self,name):
+        if name!=ENEMY_BASE_XP_NAME:raise ValueError('unsupported enemy base XP calculation')
+        d=self._def(name);v=d.Value
+        if not self._null_context(d.Context) or v._type._path_name()!='/Script/GbxGame.BalanceFormulaValueResolver':
+            raise ValueError('enemy base XP resolver mismatch')
+        ins=tuple(self._initializer(v,*x) for x in (
+            ('Multiplier','None',8.),('Level',ENEMY_XP_LEVEL,1.),('Power','None',1.),
+            ('Offset','None',4.),('Scalar',ENEMY_XP_RANK,None)))
+        level_def=self._def(ENEMY_XP_LEVEL);rank_def=self._def(ENEMY_XP_RANK)
+        lc,lv=level_def.Context,level_def.Value;rv=rank_def.Value
+        if (lc._type._path_name()!='/Script/GbxEngine.ActorContextResolver' or
+                lv._type._path_name()!='/Script/GbxGame.BalanceStateValueResolver' or
+                not self._null_context(rank_def.Context) or
+                rv._type._path_name()!='/Script/GbxGame.GameplayTagBasedAttributeValueResolver'):
+            raise ValueError('enemy XP input resolver mismatch')
+        e=prop(lv._type,'ValueToResolve','ZEnumProperty').Enum
+        if e._path_name()!='/Script/GbxGame.EBalanceValueType' or getattr(lv.ValueToResolve,'name',None)!='ExperienceLevel':
+            raise ValueError('not enemy experience level')
+        if ins[1][3]!=ins[4][3] or len({identity(d),identity(level_def),identity(rank_def)})!=3:
+            raise ValueError('enemy XP input type/identity ambiguity')
+        return (identity(d),identity(v._type),ins,identity(level_def),identity(lc._type),identity(lv._type),identity(e),identity(rank_def),identity(rv._type))
+
+class EnemyBaseXPTrial(KillXPTrial):
+    """Only the base XP return inside the original local kill award.
+
+    The dead actor is a read-only context, never a modification target. No
+    general enemy calculator override outside the synchronous award event.
+    """
+    event_label='base enemy XP calculation inside original local kill-award event'
+    def __init__(self,*args):
+        super().__init__(*args)
+        self.names=(ENEMY_BASE_XP_NAME,);self.hook_id=ENEMY_BASE_XP_HOOK;self.label='base enemy XP'
+
+    def gate(self):
+        if not super().gate():return False
+        try:
+            a=self.event[0]();(_,pawn,_,_),ids=self._scope()
+            if (identity(a) in ids or a.Class._path_name()!='/Script/OakGame.OakCharacter'
+                    or 'Default__' in a._path_name() or a.HasAuthority() is not True
+                    or getattr(a,'PlayerState',None) is not None):return False
+            from .loot_vacuum import level
+            if level(a)!=level(pawn):return False
+            h=struct(a,'HealthState','/Script/OakGame.OakCharacterHealthState')
+            prop(h._type,'bCurrentlyDead','ZBoolProperty')
+            return h.bCurrentlyDead is True
+        except Exception:return False
+
+    def owner_allowed(self,owner):
+        return self.gate() and owner is not None and identity(owner)==self.event[1]
+
+    def adjust(self,original,default,integer,func,name,owner):
+        # Base reward, not a multiplier. Preserve fallback values and bound
+        # the result using the existing numeric reward calculation policy.
+        if integer:return original
+        return return_value(original,default,self.selection,False)
