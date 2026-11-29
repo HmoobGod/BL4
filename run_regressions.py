@@ -431,6 +431,10 @@ from test_enemy_base_xp import EnemyBaseXPTests
 for name in EnemyBaseXPTests.__dict__:
     if name.startswith('test_'):
         t=EnemyBaseXPTests(name);unique[t.id()]=t
+from test_difficulty_eridium import DifficultyEridiumTests
+for name in DifficultyEridiumTests.__dict__:
+    if name.startswith('test_'):
+        t=DifficultyEridiumTests(name);unique[t.id()]=t
 assert all(not isinstance(t,unittest.loader._FailedTest) for t in unique.values())
 result=unittest.TextTestRunner(verbosity=2).run(unittest.TestSuite(unique.values()))
 raise SystemExit(not result.wasSuccessful())

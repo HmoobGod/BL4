@@ -798,3 +798,84 @@ class EnemyBaseXPTrial(KillXPTrial):
         # the result using the existing numeric reward calculation policy.
         if integer:return original
         return return_value(original,default,self.selection,False)
+
+# Separate difficulty-table Eridium input, not the shared cash expression.
+DIFFICULTY_ERIDIUM_NAME = 'Att_PlayerDifficulty_Eridium_Multiplier'
+EFFECTIVE_ERIDIUM_NAME = 'Att_PickupEridium_Multiplier'
+DIFFICULTY_ERIDIUM_HOOK = 'bl4_custom_difficulty_eridium_r63'
+
+
+class DifficultyEridiumBinding(EridiumOverlapBinding):
+    def __init__(self, functions, def_type, def_struct):
+        super().__init__(functions, def_type, def_struct)
+        self.apis = {p:v for p,v in self.apis.items() if not v[2]}
+        if not self.apis:
+            raise ValueError('exact float getter required')
+
+    def definition(self, name):
+        if name != DIFFICULTY_ERIDIUM_NAME:
+            raise ValueError('unsupported difficulty Eridium definition')
+        d=self.def_type(name,self.def_struct,True)
+        effective=self.def_type(EFFECTIVE_ERIDIUM_NAME,self.def_struct,True)
+        for obj,expected in ((d,name),(effective,EFFECTIVE_ERIDIUM_NAME)):
+            if (type(obj) is not self.def_type or obj._name!=expected
+                    or identity(obj._type)!=identity(self.def_struct)):
+                raise ValueError('unresolved Eridium definition')
+            for k in ('Context','Value'):prop(obj._type,k,'ZGbxInlineStructProperty')
+        if identity(d)==identity(effective):raise ValueError('Eridium definitions alias')
+        c,v=d.Context,d.Value
+        if c._type._path_name()!=DIFFICULTY_CONTEXT or v._type._path_name()!=DIFFICULTY_VALUE:
+            raise ValueError('difficulty Eridium resolver mismatch')
+        prop(v._type,'bUseWorldDifficulty','ZBoolProperty')
+        prop(v._type,'BalanceTableColumn','ZNameProperty')
+        e=prop(v._type,'ResolvedType','ZEnumProperty').Enum
+        if (v.bUseWorldDifficulty is not False or v.BalanceTableColumn!='Eridium'
+                or e._path_name()!='/Script/GbxCore.EGbxType' or getattr(v.ResolvedType,'name',None)!='Float'):
+            raise ValueError('not the local float Eridium column')
+        ec,ev=effective.Context,effective.Value
+        if (ec._type._path_name()!='/Script/GbxEngine.GbxBlackboardOwnerContextResolver'
+                or ev._type._path_name()!='/Script/GbxEngine.GbxBlackboardValueResolver'):
+            raise ValueError('effective Eridium resolver mismatch')
+        entry=struct(ev,'Variable','/Script/GbxEngine.GbxBlackboardEntryRef')
+        prop(entry._type,'Name','ZNameProperty')
+        if entry.Name!=EFFECTIVE_ERIDIUM_NAME:raise ValueError('effective Eridium variable mismatch')
+        return (identity(d),identity(c._type),identity(v._type),identity(e),
+                identity(effective),identity(ec._type),identity(ev._type),identity(entry._type))
+
+
+class DifficultyEridiumTrial(EridiumOverlapTrial):
+    """Bounded natural pickup event only. Additive convention is a hypothesis.
+
+    The independent effective Eridium getter must match 1+raw. No cash
+    expression or blackboard change; no guarantee of downstream consumption.
+    """
+    event_label='difficulty Eridium column inside natural Eridium pickup'
+
+    def __init__(self,*args):
+        super().__init__(*args)
+        self.names=(DIFFICULTY_ERIDIUM_NAME,)
+        self.hook_id=DIFFICULTY_ERIDIUM_HOOK
+        self.label='difficulty-table Eridium'
+
+    def adjust(self,original,default,integer,func,name,owner):
+        if integer or type(original) is not float or not math.isfinite(original) or not 0<=original<=9:
+            return original
+        def still_eligible():
+            self._scope()
+            return (self.gate() and self.permission() and not self.stop_requested and not self.fault
+                    and self.clock()<self.record[3] and self._registered()
+                    and self.binding.definition(name)==self.defs[name])
+        try:
+            if original==default:
+                with self.hooks.prevent_hooking_direct_calls():
+                    raw=func(name,owner,-123456.)
+                if type(raw) is not float or raw!=original or not still_eligible():return original
+            with self.hooks.prevent_hooking_direct_calls():
+                effective=func(EFFECTIVE_ERIDIUM_NAME,owner,-123456.)
+            if (type(effective) is not float or not math.isfinite(effective)
+                    or not math.isclose(effective,1.+original,rel_tol=1e-6,abs_tol=1e-6)
+                    or not still_eligible()):return original
+            target=(1.+original)*self.selection-1.
+            return float(target) if original<target<=99. else original
+        except Exception:
+            return original
