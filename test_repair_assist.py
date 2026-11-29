@@ -155,6 +155,15 @@ class RepairPersistentTests(unittest.TestCase):
         self.assertIn('legendary_weight',self.m._controller.records)
         self.assertEqual(self.t.calls,['use']);self.assertTrue(self.m._automation_leases['repair'].continuous)
         self.assertIsNone(self.m._health_pulse)
+    def test_actual_persistent_spare_charge(self):
+        self.arm(persistent_legendary_weight=True,legendary_weight=2.)
+        lease=self.m._automation_leases['repair'];self.assertTrue(lease.persistent)
+        self.assertEqual(self.t.calls,['use']);self.t.kit.bIsUsing=True;self.advance()
+        self.t.kit.bIsUsing=False;self.advance();self.t.hp(.6);self.advance(2)
+        self.assertEqual(self.t.kit.ActiveCharges,1)
+        self.t.hp(.3);self.advance(2);self.assertEqual(self.t.calls,['use','use'])
+        self.assertEqual(self.t.kit.ActiveCharges,0);self.assertIn('legendary_weight',self.m._controller.records)
+        self.m.request_stop('owner');self.advance(2);self.assertEqual(len(self.t.calls),2)
     def test_disable_keeps_rarity(self):
         self.arm(persistent_legendary_weight=True,legendary_weight=2.)
         self.m.set_auto_setting(self.m.AUTOMATION_OPTIONS['repair'],False);self.advance(4)
@@ -168,3 +177,59 @@ class RepairPersistentTests(unittest.TestCase):
     def test_restore_all(self):
         self.t.hp(.8);self.arm();self.m.request_stop('owner');self.t.hp(.3);self.advance(4)
         self.assertNotIn('repair',self.m._automation_leases);self.assertEqual(self.t.calls,[])
+
+class RepairSustainedTests(unittest.TestCase):
+    """Persistent mode differs from the bounded manual session experiment."""
+    def setUp(self):
+        RepairContinuousTests.setUp(self);self.a.persistent=True
+    tick=RepairContinuousTests.tick
+    arm=RepairContinuousTests.arm
+    complete=RepairContinuousTests.complete
+    next_use=RepairContinuousTests.next_use
+    def idle_complete(self):
+        self.k.bIsUsing=True;self.tick();self.k.bIsUsing=False;self.tick()
+    def recover(self):
+        self.t.hp(.6);self.tick(2)
+    def test_spare_charge_without_recharge(self):
+        self.arm();self.idle_complete();self.recover();self.next_use()
+        self.assertEqual(len(self.calls),2);self.assertEqual(self.k.ActiveCharges,0)
+    def test_zero_charge_wait_then_natural_recharge(self):
+        self.arm();self.idle_complete();self.recover();self.next_use()
+        self.idle_complete();self.recover();self.next_use();self.tick(4)
+        self.assertEqual(len(self.calls),2);self.assertIsNotNone(self.a.record)
+        self.k.ActiveCharges=1;self.tick(2);self.assertEqual(len(self.calls),3)
+    def test_rolling_budget_and_long_session(self):
+        self.arm();self.complete();self.next_use();self.complete();self.next_use()
+        self.assertEqual(len(self.calls),3);self.assertIsNotNone(self.a.record)
+        self.complete();self.next_use();self.tick(4);self.assertEqual(len(self.calls),3)
+        self.t.now+=60;self.tick();self.assertEqual(len(self.calls),3)
+        self.tick();self.assertEqual(len(self.calls),4)
+        self.assertLessEqual(len(self.a.request_times),3)
+    def test_wait_for_health_after_completed_use(self):
+        self.arm();self.idle_complete();self.t.now+=70;self.tick(2)
+        self.assertEqual(len(self.calls),1);self.assertIsNotNone(self.a.record)
+        self.recover();self.next_use();self.assertEqual(len(self.calls),2)
+    def test_manual_consumption_during_recovery(self):
+        self.arm();self.idle_complete();self.k.ActiveCharges=0;self.tick()
+        self.assertIsNone(self.a.record);self.assertEqual(len(self.calls),1)
+    def test_natural_recharge_resets_low_witness(self):
+        self.arm();self.idle_complete();self.recover();self.t.hp(.3);self.tick()
+        self.k.ActiveCharges=2;self.tick();self.assertEqual(len(self.calls),1)
+        self.tick();self.assertEqual(len(self.calls),2)
+    def test_charge_change_at_final_read(self):
+        self.arm();self.idle_complete();self.recover();self.t.hp(.3);self.tick()
+        old=self.a.getter;n=[0]
+        def get(p):
+            n[0]+=1
+            if n[0]==2:self.k.ActiveCharges=2
+            return old(p)
+        self.a.getter=get;self.tick();self.assertEqual(len(self.calls),1)
+    def test_scope_loss_while_waiting_recovered(self):
+        self.arm();self.idle_complete();self.t.ok=False;self.tick()
+        self.assertIsNone(self.a.record);self.assertEqual(len(self.calls),1)
+    def test_maximum_change_during_recovery(self):
+        self.arm();self.idle_complete();self.k.MaxCharges._values['Value']=3;self.tick()
+        self.assertIsNone(self.a.record)
+    def test_reject_ambiguous_early_recharge(self):
+        self.arm();self.k.bIsUsing=True;self.tick();self.k.ActiveCharges=2;self.tick()
+        self.assertIsNone(self.a.record)

@@ -685,7 +685,7 @@ def draw():
                 activate_feature('repair_assist', 1.0)
             if not health_fault() and not health_active() and auto_master.value is not True and ui.button('Arm session automatic repair kit (experimental)'):
                 activate_feature('repair_assist_continuous', 1.0)
-            ui.text_wrapped('Automatic repair kit: existing charges only; saved enable works alongside compatible gameplay; one-shot and session-only fallbacks remain (maximum 3 requests per arm). Session mode requires observed use, charge spent, idle, charge restored and health recovered before a new low-health episode. No retry; native acceptance unverified.')
+            ui.text_wrapped('Automatic repair kit: existing charges only; saved enable uses up to 3 requests per rolling minute, with a witnessed completed use and recovered health before another episode; spare charges can be used without full recharge. Manual one-shot and session-only fallbacks remain unchanged. No retry; native acceptance unverified.')
             ui.text_wrapped('Experimental health recovery: native flesh-only refill pulse, 30-second maximum, not a native regen-rate modifier. No FFYL. Actual game compatibility unverified.')
             if not health_fault() and not health_active() and auto_master.value is not True and ui.button('Start experimental health recovery (30 sec)'):
                 activate_feature('health_pulse', 1.0)
@@ -3112,7 +3112,7 @@ def make_automation_lane(kind, session):
         from .repair_assist import RepairAssist, bind
         functions=[f for f in sdk.find_all('Function',exact=False) if str(f.Name) in ('GetRepairKit','StartUsingRepairKit')]
         getter,fn=bind(functions,loot_bound)
-        return RepairAssist(context,sdk.unreal.WeakPointer,sdk.unreal.FGameDataHandle,getter,fn,time.monotonic,threading.get_ident,report_live,lambda:_backend is None,continuous=True)
+        return RepairAssist(context,sdk.unreal.WeakPointer,sdk.unreal.FGameDataHandle,getter,fn,time.monotonic,threading.get_ident,report_live,lambda:_backend is None,continuous=True,persistent=True)
     if kind == 'double_jump':
         from .double_jump import DoubleJump
         return DoubleJump(context,sdk.unreal.WeakPointer,time.monotonic,threading.get_ident,report_live,jump_rate)
