@@ -361,6 +361,8 @@ def persistent_feature_status(key):
     if record is not None and record.get('selection') == selected:
         return 'Active: ' + str(selected) + (' slots' if key in CAPACITY_KEYS else 'x') + ' (value verified)'
     if key=='damage' and GUN_ACTOR_BACKEND.value is True:
+        group=_automation_leases.get(CATEGORY_LANE)
+        if group is not None and getattr(group,'include_gun',False):return 'Combined combat: '+group.phase+' (gameplay unverified)'
         return _automation_status.get('native_rate_gun_actor','Waiting for eligible native gun formulas')
     if key in SHIELD_KEYS and SHIELD_POOL_BACKEND.value is True:
         mode=next(m for m,k in SHIELD_POOL_KEYS.items() if k==key)
@@ -442,6 +444,8 @@ def set_feature_enabled(option, value):
             if value and not automation_fault() and kind not in _automation_leases:
                 _automation_attempted.discard(kind)
                 _automation_status[kind] = 'Waiting for eligible session'
+    if option in (AUTO_OPTIONS['damage'], NATIVE_AUTO_OPTIONS['native_rate_melee']):
+        stop_changed_combat_membership()
     if not was_on and gate:
         _auto_blocked = ('Capacity restore waiting: remove excess items' if _controller is not None and any(r.get('overfull_warning') for r in _controller.records.values()) else '')
         _automation_attempted.clear()
@@ -488,7 +492,9 @@ def native_rate_selection(ui, mode):
         queue_auto_edit(option,value)
     flag=NATIVE_AUTO_OPTIONS['native_rate_'+mode]
     draw_feature_toggle(ui,flag)
-    ui.text(mode+' native rate: '+(_automation_status.get('native_rate_'+mode,'Waiting') if feature_enabled(flag) else 'Off'))
+    group=_automation_leases.get(CATEGORY_LANE)
+    grouped=mode=='melee' and group is not None and getattr(group,'melee_scale',None) is not None
+    ui.text(mode+' native rate: '+('Combined combat: '+group.phase+' (gameplay unverified)' if grouped else _automation_status.get('native_rate_'+mode,'Waiting') if feature_enabled(flag) else 'Off'))
     return displayed_selection(option)
 
 
@@ -797,12 +803,12 @@ def draw():
             ui.text(_automation_status.get('native_rate_categories','Waiting') if feature_enabled(category_flag) else 'Off / restoring' if 'native_rate_categories' in _automation_leases else 'Off')
             category_lease=_automation_leases.get('native_rate_categories')
             if category_lease is not None and getattr(category_lease,'phase',None)=='active' and getattr(category_lease,'include_passive',False):
-                ui.text('Passive skill: active (gameplay unverified)' if len(category_lease.children)==3 else 'Passive skill: unavailable; original pair active')
-            ui.text_wrapped('Continuous gadget and action-skill damage uses the existing Damage selection. Both entries must agree; optional passive-skill scope requires all five native expressions and otherwise falls back to the original pair. Change passive scope only with category damage off and restored. Enable native cash first if desired; cash transitions restore these entries before cash. Actor gun and melee lanes still take priority. Equipped gun field damage is separate. Toggle to rearm after an edit. Actual damage unverified.')
+                ui.text('Passive skill: active (gameplay unverified)' if any(c.mode=='native_passive_skill_damage' for c in category_lease.children) else 'Passive skill: unavailable; original pair active')
+            ui.text_wrapped('Continuous gadget and action-skill damage uses the existing Damage selection. Both entries must agree; optional passive-skill scope requires all five native expressions and otherwise falls back to the original pair. Change passive scope only with category damage off and restored. Enable native cash first if desired; cash transitions restore these entries before cash. If actor gun or melee are also selected, the group coordinates all selected entries; melee keeps its independent slider. Equipped gun field damage is separate. After a membership or scale edit, turn category damage off and back on after restoration. Actual damage unverified.')
             melee=native_rate_selection(ui,'melee')
             if melee!=1. and not health_fault() and not health_active() and auto_master.value is not True and ui.button('Test native melee attack damage (30 sec)'):
                 activate_feature(MELEE_TRIAL_KEY,melee)
-            ui.text_wrapped('Independent melee attack damage; native cash and actor gun take priority because the melee receipt witnesses their entries. Equipped-field gun damage can remain active. 1x restores; toggle to rearm after a transition. Actual melee hits unverified.')
+            ui.text_wrapped('Independent melee attack damage; enable category damage to combine it with native cash and actor gun. Without category damage, the standalone melee lane remains exclusive with native cash and actor gun. Equipped-field gun damage can remain active. 1x restores; toggle to rearm after a transition. Actual melee hits unverified.')
         if key == 'weapon_status_damage':
             ui.text_wrapped('Experimental equipped gun status-effect DPS field only; does not force status effects or change their chance or duration. Existing positive field required; follows supported idle guns. 1x restores.')
         if key in ('fire_damage', 'shock_damage', 'corrosive_damage', 'cryo_damage', 'radiation_damage'):
@@ -1928,6 +1934,7 @@ def set_auto_setting(option, value):
             report_live('HOLD: turn off category damage and verify restoration before changing passive scope');return
     if option is GUN_ACTOR_BACKEND:
         if (AUTO_OPTIONS['damage'].value is True or 'native_rate_gun_actor' in _automation_leases
+                or grouped_gun_receipt_live()
                 or (_controller is not None and 'damage' in _controller.records) or health_active() or health_fault() or automation_fault()):
             report_live('HOLD: turn off Damage and verify restoration before switching backend');return
     if option is SHIELD_POOL_BACKEND:
@@ -1956,6 +1963,8 @@ def set_auto_setting(option, value):
         if value is True and not automation_fault() and kind not in _automation_leases:
             _automation_attempted.discard(kind)
             _automation_status[kind] = 'Waiting for eligible session'
+    if option in (AUTO_OPTIONS['damage'], NATIVE_AUTO_OPTIONS['native_rate_melee'], GUN_ACTOR_BACKEND):
+        stop_changed_combat_membership()
     if option is AUTO_OPTIONS['walk_speed'] or option is auto_master:
         _ground_retry_at = 0.0
     if option is auto_master:
@@ -2043,7 +2052,7 @@ def auto_desired():
     desired = raw_auto_desired()
     if RELOAD_EVENT.value is True:
         desired.pop('reload',None)
-    if GUN_ACTOR_BACKEND.value is True or 'native_rate_gun_actor' in _automation_leases:
+    if GUN_ACTOR_BACKEND.value is True or 'native_rate_gun_actor' in _automation_leases or grouped_gun_receipt_live():
         desired.pop('damage',None)
     # Keep the legacy pair backend disjoint from native pool handle lifetime.
     if SHIELD_POOL_BACKEND.value is True or any('native_rate_'+m in _automation_leases for m in SHIELD_POOL_KEYS):
@@ -2636,6 +2645,22 @@ def actor_gun_requested():
             and normalize(option,option.value)!=1.)
 
 
+def category_session_requested():
+    return (NATIVE_AUTO_OPTIONS[CATEGORY_LANE].value is True
+            and .5<=normalize(NATIVE_RATE_OPTIONS['categories'],NATIVE_RATE_OPTIONS['categories'].value)<=5.
+            and normalize(NATIVE_RATE_OPTIONS['categories'],NATIVE_RATE_OPTIONS['categories'].value)!=1.)
+
+
+def selected_melee_scale():
+    option=NATIVE_RATE_OPTIONS['melee']
+    scale=normalize(option,option.value)
+    return scale if NATIVE_AUTO_OPTIONS[MELEE_LANE].value is True and scale!=1. else None
+
+
+def category_membership():
+    return actor_gun_requested(),selected_melee_scale(),PASSIVE_CATEGORY.value is True
+
+
 def cash_session_requested():
     return (NATIVE_AUTO_OPTIONS[CASH_LANE].value is True
             and normalize(NATIVE_RATE_OPTIONS['cash'],NATIVE_RATE_OPTIONS['cash'].value)>1.)
@@ -2644,6 +2669,18 @@ def cash_session_requested():
 def actor_gun_receipt_live():
     lane=_automation_leases.get(ACTOR_GUN_LANE)
     return lane is not None and getattr(lane,'record',None) is not None
+
+
+def grouped_gun_receipt_live():
+    group=_automation_leases.get(CATEGORY_LANE)
+    return (group is not None and getattr(group,'include_gun',False)
+            and getattr(group,'record',None) is not None)
+
+
+def stop_changed_combat_membership():
+    group=_automation_leases.get(CATEGORY_LANE)
+    if group is not None and (getattr(group,'include_gun',False),getattr(group,'melee_scale',None),getattr(group,'include_passive',False))!=category_membership():
+        stop_automation_lane(CATEGORY_LANE,'combat membership changed; toggle category damage to rearm')
 
 
 def cash_damage_dependents():
@@ -2679,11 +2716,15 @@ def native_rate_allowed(kind,selection):
     if NATIVE_AUTO_OPTIONS[kind].value is not True or normalize(option,option.value)!=selection:
         return False
     if mode=='categories':
+        gun,melee,passive=category_membership()
+        lease=_automation_leases.get(CATEGORY_LANE)
         return (.5<=selection<=5. and selection!=1.
-                and cash_settled_for_actor_gun() and not actor_gun_requested()
-                and not (NATIVE_AUTO_OPTIONS[MELEE_LANE].value is True and normalize(NATIVE_RATE_OPTIONS['melee'],NATIVE_RATE_OPTIONS['melee'].value)!=1.)
+                and cash_settled_for_actor_gun()
+                and (not gun or _controller is None or 'damage' not in _controller.records)
+                and (melee is None or .5<=melee<=5.)
+                and (lease is None or (getattr(lease,'include_gun',False),getattr(lease,'melee_scale',None),getattr(lease,'include_passive',False))==(gun,melee,passive))
                 and not any(k in _automation_leases for k in (ACTOR_GUN_LANE,MELEE_LANE)))
-    if mode in ('melee','gun_actor') and CATEGORY_LANE in _automation_leases:
+    if mode in ('melee','gun_actor') and (CATEGORY_LANE in _automation_leases or category_session_requested()):
         return False
     if mode=='melee':
         return (.5<=selection<=5. and selection!=1.
@@ -2774,23 +2815,23 @@ def make_session_gun(session,selection):
 
 
 def make_session_categories(session,selection):
-    from .blackboard_rewards import CategoryDamageBinding,SessionCategoryDamage,SPECS,DEF
+    from .blackboard_rewards import CombinedCombatBinding,SessionCategoryDamage,SPECS,DEF
     sdk=sys.modules['unrealsdk'];u=sdk.unreal
     defs=[d for d in sdk.find_all('ScriptStruct',exact=False) if d._path_name()==DEF]
     if len(defs)!=1:raise ValueError('native category definition struct unavailable')
     fs=[f for f in sdk.find_all('Function',exact=False) if str(f.Name) in SPECS]
-    include_passive=PASSIVE_CATEGORY.value is True
+    include_gun,melee_scale,include_passive=category_membership()
     def permitted():
         try:
-            if (PASSIVE_CATEGORY.value is True)!=include_passive:return False
+            if category_membership()!=(include_gun,melee_scale,include_passive):return False
             if not (_monitor_thread==threading.get_ident() and feature_enabled(NATIVE_AUTO_OPTIONS[CATEGORY_LANE])
                     and native_rate_allowed(CATEGORY_LANE,selection) and automation_permitted()):return False
             cash=_automation_leases.get(CASH_LANE)
             if cash is None or lane.phase not in ('idle','armed'):return True
             return all(cooperating_cash_scope(child,cash) for child in lane.children)
         except Exception:return False
-    binding=CategoryDamageBinding(fs,loot_bound,sdk.make_struct,u.FGbxDefPtr,defs[0],u.WrappedStruct)
-    lane=SessionCategoryDamage(selection,binding,lambda:current_session(session),u.WeakPointer,time.monotonic,threading.get_ident,report_live,permitted,include_passive=include_passive)
+    binding=CombinedCombatBinding(fs,loot_bound,sdk.make_struct,u.FGbxDefPtr,defs[0],u.WrappedStruct)
+    lane=SessionCategoryDamage(selection,binding,lambda:current_session(session),u.WeakPointer,time.monotonic,threading.get_ident,report_live,permitted,include_passive=include_passive,include_gun=include_gun,melee_scale=melee_scale)
     return lane
 
 
@@ -3060,6 +3101,10 @@ def automation_tick():
         # the same fast permission check, and only probe scope when its
         # existing half-second observation is due. On a normal fast-path
         # frame this replaces, rather than duplicates, cash's no-op tick.
+        group=_automation_leases.get(CATEGORY_LANE)
+        if group is not None and getattr(group,'record',None) is not None:
+            if getattr(group,'include_gun',False):_automation_attempted.add(ACTOR_GUN_LANE)
+            if getattr(group,'melee_scale',None) is not None:_automation_attempted.add(MELEE_LANE)
         paired_cash_wait=False
         cash=_automation_leases.get(CASH_LANE)
         if cash is not None:
@@ -3204,6 +3249,11 @@ def automation_tick():
             try:
                 lease = make_automation_lane(kind,session)
                 _automation_leases[kind] = lease
+                if kind==CATEGORY_LANE:
+                    # Grouped selections must not silently restart in standalone
+                    # lanes after group restoration or failed admission.
+                    if getattr(lease,'include_gun',False):_automation_attempted.add(ACTOR_GUN_LANE)
+                    if getattr(lease,'melee_scale',None) is not None:_automation_attempted.add(MELEE_LANE)
                 begun = lease.begin()
                 if lease.fault:
                     _automation_leases[kind] = lease

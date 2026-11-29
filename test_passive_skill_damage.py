@@ -42,7 +42,7 @@ class PassiveSkillDamage(CashCategoryIntegration):
     def test_passive_active_peer_drift_restore(self):
         g=self.group();self.assertTrue(g.begin());self.tick(g);self.f.values['skill_potency_exo_multiplier']=('Float',2.);self.tick(g);self.tick(g);self.assertTrue(g.fault);self.assertEqual(self.f.values[self.R.PASSIVE_KEY][1],1.);self.assertEqual(self.values(),(1.,1.));self.assertEqual(self.f.values['skill_potency_exo_multiplier'][1],2.)
     def test_passive_native_cash_restore_order(self):
-        c,g=self.pair();self.assertEqual(len(g.children),3);self.assertEqual(self.f.values[self.R.PASSIVE_KEY][1],2.);self.m.NATIVE_AUTO_OPTIONS[self.ck].value=False;self.advance();self.assertEqual((c.phase,g.phase),('active','verify'));self.assertEqual(self.f.values[self.R.PASSIVE_KEY][1],1.);self.advance();self.advance();self.assertEqual((c.phase,g.phase),('done','done'));self.assertEqual(self.f.values[self.primary][1],2.)
+        self.m.PASSIVE_CATEGORY.value=True;c,g=self.pair();self.assertEqual(len(g.children),3);self.assertEqual(self.f.values[self.R.PASSIVE_KEY][1],2.);self.m.NATIVE_AUTO_OPTIONS[self.ck].value=False;self.advance();self.assertEqual((c.phase,g.phase),('active','verify'));self.assertEqual(self.f.values[self.R.PASSIVE_KEY][1],1.);self.advance();self.advance();self.assertEqual((c.phase,g.phase),('done','done'));self.assertEqual(self.f.values[self.primary][1],2.)
     def test_passive_permission_loss(self):
         g=self.group();g.begin();self.tick(g);self.f.ok=False;self.f.permission=False;self.tick(g,False);self.tick(g,False);self.assertEqual(g.phase,'done');self.assertEqual(self.f.values[self.R.PASSIVE_KEY][1],1.);self.assertEqual(self.values(),(1.,1.))
     def test_passive_failure_after_dispatch_drains_pair(self):

@@ -719,9 +719,17 @@ class CategoryDamageTrial(GunFormulaTrial):
                 and all(near(result,peer+value-1.) for _,peer,result in w[2]))
 
 
-class _GroupedCategoryTrial(SessionCashMixin, CategoryDamageTrial):
+class _GroupPeers:
+    def peer_names(self):
+        if hasattr(self, '_group_peers'):
+            return self._group_peers
+        return super().peer_names()
+
+
+class _GroupedCategoryTrial(_GroupPeers, SessionCashMixin, CategoryDamageTrial):
     """Only the group may coordinate these two separately witnessed entries."""
     def peer_names(self):
+        if hasattr(self, '_group_peers'):return self._group_peers
         owned = set(self.targets.values())
         return tuple(n for n in super().peer_names() if n not in owned)
 
@@ -734,6 +742,7 @@ class _GroupedPassiveSkillTrial(_GroupedCategoryTrial):
     armed_note='existing local passive skill entry and five expressions witnessed'
 
     def peer_names(self):
+        if hasattr(self, '_group_peers'):return self._group_peers
         # Identical common external peers to the paired category receipts.
         owned = set(CategoryDamageBinding.targets.values())
         return tuple(n for n in (*TARGETS.values(),CASH_GENERIC,GUN_KEY,*GUN_PEERS,MELEE_KEY) if n not in owned)
@@ -765,6 +774,26 @@ class _GroupedPassiveSkillTrial(_GroupedCategoryTrial):
                 and all(near(result,peer+value-1.) for _,peer,result in w[2]))
 
 
+class CombinedCombatBinding(CategoryDamageBinding):
+    """One reflected API binding; each admitted actor entry retains its own receipt."""
+    targets={**CategoryDamageBinding.targets, GUN_MODE:GUN_KEY, MELEE_MODE:MELEE_KEY}
+
+    def melee_formula(self,pawn):
+        return MeleeBinding.formula(self,pawn)
+
+
+class _GroupedGunTrial(_GroupPeers, SessionGunTrial):
+    pass
+
+
+class _GroupedMeleeTrial(_GroupPeers, SessionMeleeTrial):
+    def observe(self):
+        s=GunTrial.observe(self)
+        try:w=self.binding.melee_formula(s[0][1])
+        except Exception:w=None
+        return (*s[:7],w)
+
+
 class SessionCategoryDamage:
     """Required pair plus optional passive skill; preflight and drain all admitted entries.
 
@@ -772,7 +801,7 @@ class SessionCategoryDamage:
     No atomic native multi-entry setter exists: a failed later dispatch causes
     immediate cleanup of the first on the same monitor callback where possible.
     """
-    def __init__(self, scale, binding, context, weak, clock, thread, report, permission, include_passive=False):
+    def __init__(self, scale, binding, context, weak, clock, thread, report, permission, include_passive=False, include_gun=False, melee_scale=None):
         self.selection = scale
         self.next_selection = None
         self.report, self.permission = report, permission
@@ -781,8 +810,30 @@ class SessionCategoryDamage:
         self.include_passive = include_passive is True
         if self.include_passive:
             self.children += (_GroupedPassiveSkillTrial(PASSIVE_MODE, scale, binding, context, weak, clock, thread, report, permission),)
+        self.include_gun = include_gun is True
+        self.melee_scale = melee_scale
+        self.combined = self.include_gun or melee_scale is not None
+        if self.include_gun:
+            self.children += (_GroupedGunTrial(GUN_MODE, scale, binding, context, weak, clock, thread, report, permission),)
+        if melee_scale is not None:
+            self.children += (_GroupedMeleeTrial(MELEE_MODE, melee_scale, binding, context, weak, clock, thread, report, permission),)
+        if self.combined:self._set_group_peers()
         self.phase = 'idle'
         self.stop_requested = self.busy = self.fault = self._failed = False
+
+    def _set_group_peers(self):
+        # Group membership is fixed before dispatch. Only individually admitted
+        # owned keys may be removed from the common external snapshot.
+        owned={c.name for c in self.children}
+        peers=tuple(dict.fromkeys(n for n in (*TARGETS.values(),CASH_GENERIC,GUN_KEY,*GUN_PEERS,MELEE_KEY,PASSIVE_KEY) if n not in owned))
+        for c in self.children:c._group_peers=peers
+
+    @staticmethod
+    def _expression_keys(child):
+        base=child.formula_base
+        if isinstance(child,_GroupedMeleeTrial):return {base[0][0]}
+        return {base[0][0],*(row[0][0] for row in base[1])}
+
 
     @property
     def record(self):
@@ -798,18 +849,27 @@ class SessionCategoryDamage:
         try:
             if self.permission() is not True:
                 raise ValueError('permission ended')
-            for child in self.children[:2]:
-                if self.stop_requested or not child.begin():
-                    raise ValueError('both category expressions must be available')
-            if self.include_passive:
-                passive=self.children[2]
+            # Optional passive is preflighted before required entries so an
+            # unsupported passive fallback cannot erase any external witness.
+            passive=next((c for c in self.children if c.mode==PASSIVE_MODE),None)
+            if passive is not None:
                 if self.stop_requested:raise ValueError('permission ended')
                 if not passive.begin():
                     if passive.record is not None or passive.owned or passive.fault:
                         raise ValueError('passive admission returned an unexpected receipt')
-                    self.children=self.children[:2]
-                    self.report('HOLD: passive skill formulas unavailable; using original two-category fallback')
+                    self.children=tuple(c for c in self.children if c is not passive)
+                    if self.combined:self._set_group_peers()
+                    self.report('HOLD: passive skill formulas unavailable; remaining selected combat entries only')
+            for child in self.children:
+                if child is passive:continue
+                if self.stop_requested or not child.begin():
+                    raise ValueError('all required selected combat expressions must be available')
             a=self.children[0]
+            seen=set()
+            for child in self.children:
+                keys=self._expression_keys(child)
+                if keys & seen:raise ValueError('aliased combat expression identity')
+                seen.update(keys)
             if (len({c.base[0][0] for c in self.children})!=len(self.children)
                     or any(c.record[1:3]!=a.record[1:3] or c.board_key!=a.board_key
                            or c.base[1]!=a.base[1] or c.base[5]!=a.base[5] for c in self.children[1:])
