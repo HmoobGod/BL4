@@ -5,6 +5,7 @@ must all be resolved before any dispatch. One handle per bounded manual trial; n
 or remove after uncertain native dispatch. See SOURCES.md for provenance.
 """
 import math
+import re
 from .gameplay_fields import identity
 from .health_pulse import numeric, enum_name
 from .weapon_rates import prop
@@ -122,8 +123,20 @@ def enum_member(desc, path, name):
     return v
 
 
+def additional_luck_target(category):
+    """A lookup hypothesis, NOT evidence until exact live resolver agreement.
+
+    Only a positively observed, explicitly selected non-gear category is tried.
+    No category is created, and no global target registry is altered.
+    """
+    if type(category) is not str or not re.fullmatch(r'LuckCategory_[A-Za-z0-9_]{1,80}',category) or category.casefold()=='luckcategory_gear':
+        raise ValueError('exact non-gear luck category token required')
+    return ('att_luck_'+category[len('LuckCategory_'):].lower(),'Category',LUCK_CONTEXT,category,'ScaleMultiply',2.)
+
+
 class NativeBinding:
-    def __init__(self, functions, existing, def_type, handle_wrapper):
+    def __init__(self, functions, existing, def_type, handle_wrapper, *, luck_category=None):
+        self.luck_target=additional_luck_target(luck_category) if luck_category is not None else TARGETS[LUCK_MODE]
         self.def_type=def_type;self.handle_wrapper=handle_wrapper
         self.calls={};self.descriptors={}
         for name,sig in SPECS.items():
@@ -142,8 +155,11 @@ class NativeBinding:
         self.mods={n:enum_member(a[2],MOD_ENUM,n) for n in ('PostAdd','ScaleMultiply')}
         self.success=enum_member(a[5],RESULT_ENUM,'Success');self.failure=enum_member(a[5],RESULT_ENUM,'Failure')
 
+    def target(self,mode):
+        return self.luck_target if mode==LUCK_MODE else TARGETS[mode]
+
     def definition(self,mode,*,minimum=False):
-        name,field,ctx,selector,_,_=TARGETS[mode]
+        name,field,ctx,selector,_,_=self.target(mode)
         if minimum:
             if mode!=RELOAD_MODE:raise ValueError('minimum witness only for reload')
             name,field='weapon_min_reload_time','MinReloadTime'
@@ -160,12 +176,12 @@ class NativeBinding:
             cp=prop(v._type,'Category','ZGbxDefPtrProperty');cat=v.Category
             if (cp.Struct._path_name()!=DEFINITION or type(cat) is not self.def_type or cat._name!=selector
                     or cat._type._path_name()!=DEFINITION or identity(cat._type)!=identity(cp.Struct)):
-                raise ValueError('exact gear luck category definition required')
+                raise ValueError('exact selected luck category definition required')
             for member,path in (('CategoryType',CATEGORY_ENUM),('ModifierType',MODIFIER_ENUM)):
                 if prop(cat._type,member,'ZEnumProperty').Enum._path_name()!=path:
-                    raise ValueError('unexpected gear luck enum')
+                    raise ValueError('unexpected luck category enum')
             if enum_name(cat.CategoryType)!='ModifiableAttribute' or enum_name(cat.ModifierType)!='ScaleMultiply':
-                raise ValueError('gear luck must advertise a multiplicative modifiable category')
+                raise ValueError('luck category must advertise a multiplicative modifiable category')
             return d,(identity(d),identity(d._type),identity(c._type),identity(v._type),selector,identity(cat))
         if mode in WEAPON_MODES:
             desc=prop(c._type,'BehaviorTypeToFurtherResolveTo','ZSoftClassProperty')
@@ -233,7 +249,7 @@ class NativeBinding:
         return (identity(d),identity(c._type),identity(v._type),handle_identity(c.ResourceDef),handle_identity(v.ResourceDef))
 
     def read(self,mode,pawn):
-        value=numeric(self.calls['GetValueOfAttribute'](TARGETS[mode][0],pawn,-123456.))
+        value=numeric(self.calls['GetValueOfAttribute'](self.target(mode)[0],pawn,-123456.))
         if not (0<=value<=(1e6 if mode==WEAPON_MODE else 1e4) if mode not in ADDITIVE_MODES else 0<=value<=.1):
             raise ValueError('native rate unresolved or outside conservative range')
         if mode not in ADDITIVE_MODES and value<=0:raise ValueError('positive native skill rate required')
@@ -325,11 +341,13 @@ class NativeRateTrial:
         try:
             objs,key,_,base=self.stable_snapshot()
             if not self.permission():raise ValueError('local activation permission unavailable')
+            if self.mode==LUCK_MODE and key[0][-2]!='LuckCategory_Gear' and not close(base,key[1][1]):
+                raise ValueError('additional category requires unmodified positive baseline')
             self.target_value(base)
             self.record=(tuple(self.weak(o) for o in objs),tuple(identity(o) for o in objs),key,self.thread(),self.clock()+(30. if self.mode in WEAPON_MODES | {LUCK_MODE} else 10.) if not self.continuous else float('inf'))
             self.baseline=base;self.phase='armed'
         except Exception as e:self.report('HOLD: native rate '+str(e)[:120]);return False
-        self.report('EXPERIMENT: native '+self.mode+' rate armed; no refill pulses.');return True
+        self.report('EXPERIMENT: native '+(key[0][-2] if self.mode==LUCK_MODE else self.mode)+' rate armed; no refill pulses.');return True
 
     def permission(self):
         try:return self.can_add() is True
@@ -522,17 +540,18 @@ def make_local_resolver(mode,binding,context,ht,health_readers=None,skill_reader
             from .luck_categories import snapshot
             if identity(pc.Pawn)!=identity(pawn):raise ValueError('local luck controller mismatch')
             rows=snapshot(pc,identities=True)
-            targets=[row for row in rows if row[0]=='LuckCategory_Gear']
-            if len(targets)!=1:raise ValueError('exact gear luck category unavailable')
+            selector=def_key[-2]
+            targets=[row for row in rows if row[0]==selector]
+            if len(targets)!=1:raise ValueError('exact selected luck category unavailable')
             row=targets[0]
             if row[1:3]!=('ModifiableAttribute','ScaleMultiply') or row[6]!=def_key[-1]:
-                raise ValueError('gear luck definition or modifier mismatch')
+                raise ValueError('luck category definition or modifier mismatch')
             objs=(pc,pawn,state)
             # Array entry and scalar wrapper identity are pinned. No array writes.
             pool_key=(row[5:],)
             if include_peer:
                 if not 0<row[3]<=1e4 or not 0<row[4]<=1e4 or not close(binding.read(mode,pc),row[3]):
-                    raise ValueError('gear luck native getter disagrees with local category')
+                    raise ValueError('luck native getter disagrees with local category')
                 pool_key=(*pool_key,row[4],tuple(r for r in rows if r[0]!=row[0]))
         elif mode in HEALTH_MODES:
             if not cleanup_only:check_recovery_eligibility(pawn)

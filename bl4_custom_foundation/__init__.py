@@ -21,6 +21,7 @@ RELOAD_TRIAL_KEY = 'native_weapon_reload'
 FIRE_RATE_TRIAL_KEY = 'native_weapon_fire_rate'
 KILL_XP_EVENT_KEY = 'kill_xp_event'
 ERIDIUM_OVERLAP_KEY = 'eridium_overlap_event'
+ADDITIONAL_LUCK_KEY = 'additional_luck_category'
 CONTRACT_KEYS = {'contract_reward_xp':'Experience', 'contract_reward_eridium':'Eridium'}
 FAILED_XP_KEY = 'progress_enemy_xp'
 FAILED_XP_REASON = 'XP experiment failed; disabled pending a different mechanism.'
@@ -788,6 +789,13 @@ def draw():
             ui.text(_automation_status.get('native_rate_gear_luck','Waiting for eligible session') if feature_enabled(flag) else 'Off / restoring' if 'native_rate_gear_luck' in _automation_leases else 'Off')
             if displayed_selection(o)>1. and not health_fault() and not health_active() and auto_master.value is not True and ui.button('Test native gear luck (30 sec)'):
                 activate_feature('native_rate_gear_luck',displayed_selection(o))
+            if not compact and _additional_luck_choices:
+                ui.text_wrapped('Additional observed luck categories: choose one using this same slider. An exact live attribute resolver must agree before any modifier is applied; not every category has a supported consumer.')
+                if displayed_selection(o)>1. and not health_fault() and not health_active() and auto_master.value is not True:
+                    for category in _additional_luck_choices[:12]:
+                        if ui.button('Test '+category+' (30 sec)##luck_'+category):
+                            activate_feature(ADDITIONAL_LUCK_KEY,(category,displayed_selection(o)))
+                    if len(_additional_luck_choices)>12:ui.text_wrapped('Showing first 12 observed candidates; no other categories are modified.')
             continue
         if key not in FEATURES or key in DAMAGE_HOLD:
             continue
@@ -1093,6 +1101,7 @@ _health_pulse = None
 _native_overtime_used = False
 _live_lines = []
 _loot_status = 'Optional read-only rarity check; activation validates its own field.'
+_additional_luck_choices = ()  # immutable observed category names, never live objects
 _LOOT_BOOL_SIG = (('WorldContextObject', 'ZObjectProperty'), ('ReturnValue', 'ZBoolProperty'))
 _LOOT_STATICS = '/Script/Engine.GameplayStatics:'
 _LOOT_SYSTEM = '/Script/Engine.KismetSystemLibrary:'
@@ -1177,7 +1186,8 @@ def _write_report(path, lines):
 
 
 def inspect_loot_readonly():
-    global _loot_status
+    global _loot_status, _additional_luck_choices
+    _additional_luck_choices = ()
     lines = ['BL4 Custom v0.7.61-experimental - read-only rarity diagnostic',
              'No gameplay writes; session report is a separate file.',
              f'F8 binding: {open_key.key!r}; mod enabled: {mod.is_enabled!r}']
@@ -1193,7 +1203,16 @@ def inspect_loot_readonly():
     try:
         from .luck_categories import observe, report_lines
         session = bound_session(sys.modules['unrealsdk'])
-        lines.extend(report_lines(observe(lambda: current_session(session))))
+        rows=observe(lambda: current_session(session))
+        lines.extend(report_lines(rows))
+        from .native_resource_rates import additional_luck_target, close
+        choices=[]
+        for name,kind,modifier,value,base in rows:
+            if kind!='ModifiableAttribute' or modifier!='ScaleMultiply' or not 0<value<=1e4 or not close(value,base):continue
+            try:additional_luck_target(name)
+            except ValueError:continue
+            choices.append(name)
+        _additional_luck_choices=tuple(choices)
     except Exception as exc:
         lines.append('Player luck read HOLD: ' + type(exc).__name__ + ': ' + str(exc)[:200])
     try:
@@ -1512,16 +1531,17 @@ def begin_contract_reward(kind, selection):
     _health_pulse.begin()
 
 
-def make_native_resource_rate(mode,selection,*,persistent=False):
+def make_native_resource_rate(mode,selection,*,persistent=False,luck_category=None):
     from .native_resource_rates import (NativeBinding, NativeRateTrial, SPECS as RATE_SPECS,
                                         TARGETS, RESOURCE_MODES, SHIELD_MODES, SHIELD_PASSIVE_MODE, LUCK_MODE, WEAPON_MODE, RELOAD_MODE, FIRE_RATE_MODE, CONTAGION_MODE, FORGE_MODE, FORGE_RESOURCE, bind_health_readers, make_local_resolver, original_pool_identity)
     from .skill_pulse import SkillPulse, bind, SPECS as POOL_SPECS, ACTION_NAMES, bind_action_percent, bind_direct_cooldown
+    if luck_category is not None and (mode!=LUCK_MODE or persistent):raise ValueError('additional luck is isolated manual only')
     if mode not in TARGETS or mode in (WEAPON_MODE,RELOAD_MODE,FIRE_RATE_MODE,CONTAGION_MODE,FORGE_MODE) or health_fault() or health_active() or (not persistent and (_automation_leases or (_controller is not None and (_controller.records or _controller.fault)))):
         raise ValueError('restore active features before native resource-rate trial')
     sdk=sys.modules['unrealsdk'];u=sdk.unreal
     names=set(RATE_SPECS)|set(POOL_SPECS)|set(ACTION_NAMES)|{'GetResourcePoolValue','GetResourcePoolPercent','GetShield'}
     functions=[f for f in sdk.find_all('Function',exact=False) if str(f.Name) in names]
-    binding=NativeBinding(functions,loot_bound,u.FGbxDefPtr,u.WrappedStruct)
+    binding=NativeBinding(functions,loot_bound,u.FGbxDefPtr,u.WrappedStruct,**({"luck_category":luck_category} if luck_category is not None else {}))
     session=bound_session(sdk)
     def context():return current_session(session)
     def permitted():
@@ -1876,7 +1896,7 @@ def activate_feature(key, selection):
             raise ValueError('fault latched; exit game')
         if health_active():
             raise ValueError('stop isolated health recovery first')
-        if key in REWARD_KEYS | CONTRACT_KEYS.keys() | {KILL_XP_EVENT_KEY,ERIDIUM_OVERLAP_KEY} | CATEGORY_DAMAGE_KEYS | {MELEE_TRIAL_KEY,GUN_TRIAL_KEY,RELOAD_TRIAL_KEY,FIRE_RATE_TRIAL_KEY,'native_rate_gear_luck','native_rate_health','native_rate_cooldown','native_rate_duration','native_rate_missing_health','native_rate_shield_idle_rate','native_rate_shield_idle_delay','health_pulse','health_overtime','health_regen_native','shield_regen_native','shield_pulse','skill_cooldown','skill_duration','repair_assist','repair_assist_continuous','reload_assist','reload_continuous','loot_vacuum','loot_vacuum_continuous'} and _controller is not None and _controller.records:
+        if key in REWARD_KEYS | CONTRACT_KEYS.keys() | {KILL_XP_EVENT_KEY,ERIDIUM_OVERLAP_KEY,ADDITIONAL_LUCK_KEY} | CATEGORY_DAMAGE_KEYS | {MELEE_TRIAL_KEY,GUN_TRIAL_KEY,RELOAD_TRIAL_KEY,FIRE_RATE_TRIAL_KEY,'native_rate_gear_luck','native_rate_health','native_rate_cooldown','native_rate_duration','native_rate_missing_health','native_rate_shield_idle_rate','native_rate_shield_idle_delay','health_pulse','health_overtime','health_regen_native','shield_regen_native','shield_pulse','skill_cooldown','skill_duration','repair_assist','repair_assist_continuous','reload_assist','reload_continuous','loot_vacuum','loot_vacuum_continuous'} and _controller is not None and _controller.records:
             raise ValueError('restore active modifiers before isolated health recovery')
         if not mod.is_enabled:
             raise ValueError('mod disabled')
@@ -1907,7 +1927,7 @@ def activate_feature(key, selection):
 
 
 def execute_activation(key, selection):
-    global _controller
+    global _controller, _health_pulse
     # Called exclusively by monitor_tick after the explicit queued F8 action.
     if key == FAILED_XP_KEY:
         raise ValueError(FAILED_XP_REASON)
@@ -1916,6 +1936,13 @@ def execute_activation(key, selection):
         return
     if key == ERIDIUM_OVERLAP_KEY:
         begin_contract_reward('EridiumOverlap',selection)
+        return
+    if key==ADDITIONAL_LUCK_KEY:
+        if type(selection) is not tuple or len(selection)!=2 or selection[0] not in _additional_luck_choices:
+            raise ValueError('choose an observed additional luck category from the rarity check')
+        category,scale=selection
+        _health_pulse=make_native_resource_rate('gear_luck',scale,luck_category=category)
+        _health_pulse.begin()
         return
     if key in CONTRACT_KEYS:
         begin_contract_reward(CONTRACT_KEYS[key],selection)

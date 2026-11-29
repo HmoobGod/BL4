@@ -145,3 +145,60 @@ class GearLuckTests(NativeRateTests):
         self.assertIn('Enable native gear luck (experimental)##persistent_native_rate_gear_luck',labels)
         self.assertEqual(sum(x.endswith('##overall_loot_luck') for x in labels),1)
         self.assertFalse(self.native)
+
+class AdditionalLuckTests(GearLuckTests):
+    """Synthetic non-gear category, not evidence that this token exists in BL4."""
+    def setUp(self):
+        super().setUp()
+        self.category='LuckCategory_FixtureExtra'
+        self.peer._name=self.category
+        self.cat_type.definitions[self.category]=self.cat_type.definitions['Other']
+        self.attribute='att_luck_fixtureextra'
+        self.attr.definitions[self.attribute]=Node(Context=Node(_type=t('GbxPlayerControllerContextResolver',self.R.LUCK_CONTEXT)),Value=Node(_type=t('LuckCategoryValueResolver',self.R.LUCK_VALUE,p('Category','ZGbxDefPtrProperty',Struct=self.cat_type)),Category=self.peer))
+        self.binding=self.R.NativeBinding(self.functions,self.existing,FGbxDefPtr,WrappedStruct,luck_category=self.category)
+        self.binding.calls['GetValueOfAttribute']=lambda name,owner,default:self.other.Value.Value if name==self.attribute and owner is self.pc else default
+        def add(d,owner,mod,amount,refresh,status):
+            self.assertEqual(d._name,self.attribute);self.assertIs(owner,self.pc);self.assertEqual(mod,Modifier.ScaleMultiply)
+            self.native.append(('add',amount));self.other.Value.Value*=amount
+            return WrappedStruct(_type=self.handle_type),d,Result.Success
+        def remove(h):
+            self.native.append(('remove',));self.other.Value.Value=2.
+            return True,WrappedStruct(_type=self.handle_type)
+        self.binding.calls['AddModifierToGbxAttribute']=add;self.binding.calls['RemoveAttributeModifier']=remove
+    def test_additional_roundtrip(self):
+        l=self.gear(3.);self.assertTrue(l.begin(),self.msg);self.tick(l);self.assertEqual(self.other.Value.Value,6.);self.assertEqual(self.entry.Value.Value,1.)
+        l.stop('restore');self.tick(l);self.tick(l);self.assertEqual(l.phase,'done');self.assertEqual(self.other.Value.Value,2.);self.assertEqual(self.native,[('add',3.),('remove',)])
+    def test_additional_absent_consumer(self):
+        del self.attr.definitions[self.attribute];self.assertFalse(self.gear().begin());self.assertFalse(self.native)
+    def test_additional_wrong_consumer(self):
+        self.attr.definitions[self.attribute].Value.Category=self.cat;self.assertFalse(self.gear().begin());self.assertFalse(self.native)
+    def test_additional_wrong_context(self):
+        self.attr.definitions[self.attribute].Context._type=t('Wrong','/Script/GbxGame.Wrong');self.assertFalse(self.gear().begin());self.assertFalse(self.native)
+    def test_additional_unequal_baseline(self):
+        self.other.Value.Value=3.;self.assertFalse(self.gear().begin());self.assertFalse(self.native)
+    def test_additional_formula(self):
+        self.peer.CategoryType=Node(name='Formula');self.assertFalse(self.gear().begin());self.assertFalse(self.native)
+    def test_additional_duplicate(self):
+        self.pc.LuckCategoryAttributesState.LuckCategories.append(self.other);self.assertFalse(self.gear().begin());self.assertFalse(self.native)
+    def test_additional_getter_sentinel(self):
+        self.binding.calls['GetValueOfAttribute']=lambda *args:-123456.;self.assertFalse(self.gear().begin());self.assertFalse(self.native)
+    def test_additional_invalid_names(self):
+        for name in ('LuckCategory_Gear','LuckCategory_gear','Other','LuckCategory_','LuckCategory_Foo/Bar',None):
+            with self.assertRaises(ValueError):self.R.additional_luck_target(name)
+    def test_additional_does_not_mutate_default(self):
+        self.assertEqual(self.R.TARGETS[self.R.LUCK_MODE][0],'att_luck_gear');self.assertEqual(self.bind().target(self.R.LUCK_MODE)[3],'LuckCategory_Gear')
+    def test_additional_join_cleanup(self):
+        l=self.gear();self.assertTrue(l.begin());self.tick(l);self.eligible=False;self.tick(l,permit=False);self.tick(l,permit=False);self.assertEqual(l.phase,'done');self.assertEqual(self.other.Value.Value,2.)
+    def test_additional_peer_drift(self):
+        l=self.gear();self.assertTrue(l.begin());self.tick(l);self.entry.Value.Value=4.;self.tick(l,.4);self.assertTrue(l.fault);self.assertEqual(self.native,[('add',2.),('remove',)])
+    def test_additional_original_lost(self):
+        l=self.gear();self.assertTrue(l.begin());self.tick(l);self.pc.LuckCategoryAttributesState.LuckCategories[1]=Node(**vars(self.other));self.tick(l,.4);self.assertTrue(l.fault);self.assertEqual(self.native,[('add',2.)])
+    def test_additional_dispatch_observed_only(self):
+        m=self.base.m;calls=[];lane=Node(begin=lambda:calls.append('begin'))
+        m.make_native_resource_rate=lambda *a,**k:calls.append((a,k)) or lane
+        with self.assertRaises(ValueError):m.execute_activation(m.ADDITIONAL_LUCK_KEY,(self.category,2.))
+        m._additional_luck_choices=(self.category,);m.execute_activation(m.ADDITIONAL_LUCK_KEY,(self.category,2.))
+        self.assertEqual(calls,[(('gear_luck',2.),{'luck_category':self.category}),'begin'])
+    def test_additional_ui_same_slider(self):
+        m=self.base.m;self.base.open();m._category=2;m._compact_view=False;m._additional_luck_choices=(self.category,);m._PREVIEW_BY_KEY['overall_loot_luck'].value=2.;m.draw();labels=self.base.gui.imgui.labels
+        self.assertIn('Test '+self.category+' (30 sec)##luck_'+self.category,labels);self.assertEqual(sum(x.endswith('##overall_loot_luck') for x in labels),1);self.assertFalse(self.native)
