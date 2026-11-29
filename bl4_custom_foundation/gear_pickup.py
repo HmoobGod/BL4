@@ -247,6 +247,7 @@ class ManualPickupCalibrator:
         item_id_reader=ground_gear_identity,
         max_age=300.0,
         max_call_elapsed=2.0,
+        permission=lambda: True,
     ):
         self.context = context
         self.weak = weak
@@ -260,23 +261,30 @@ class ManualPickupCalibrator:
         self.max_age = float(max_age)
         self.max_call_elapsed = float(max_call_elapsed)
         self.pending = None
+        self.deferred = None
+        self.permission = permission
         self.calibrated_by_category = {}
         self._busy = False
         self._self_dispatching = False
 
     def reset(self):
         self.pending = None
+        self.deferred = None
         self.calibrated_by_category.clear()
 
     def calibration_in_flight(self):
         if self._busy or self._self_dispatching:
             return True
+        if self.deferred is not None:
+            age = self.clock() - self.deferred[0][2]
+            if 0 <= age <= self.max_call_elapsed and self.permission() is True:
+                return True
+            self.deferred = None
         if self.pending is None:
             return False
-        # Missing manual POST never leaves automation permanently paused. The
-        # unmatched observation cannot establish a valid calibration.
+        # Missing POST cannot establish a receipt.
         age = self.clock() - self.pending[2]
-        if age > self.max_call_elapsed:
+        if not 0 <= age <= self.max_call_elapsed:
             self.pending = None
             return False
         return True
@@ -285,6 +293,53 @@ class ManualPickupCalibrator:
         self._self_dispatching = bool(active)
         if active:
             self.pending = None
+            self.deferred = None
+
+    def _receipt(self, pending, refs, now):
+        (scope_ids, tid, started_at, ref, usable_id, ground_ident, category,
+         use_type, use_name, was_held, entries_before, eq_before, witness, dist) = pending
+        pc, pawn, state, ok = self.context()
+        if (self.permission() is not True or ok is not True or self.thread() != tid
+                or not 0 <= now - started_at <= self.max_call_elapsed
+                or (identity(pc), identity(pawn), identity(state)) != scope_ids
+                or any(r() is None or identity(r()) != i for r,i in zip(refs,scope_ids,strict=True))
+                or getattr(pc, 'HasAuthority', lambda: False)() is not True):
+            return False
+        if all_equipped_signature(pawn) != eq_before:
+            self.report('CALIBRATE REJECT: manual pickup altered an equipped slot; ignoring')
+            return False
+        _, _, entries_after = backpack_slot_entries(pc, pawn)
+        new_handle = exact_ground_to_backpack_addition(entries_before, entries_after, ground_ident)
+        # Only the exact one-item addition or an entirely unchanged inventory
+        # may continue waiting; unrelated changes invalidate causal evidence.
+        if new_handle is None and (entries_after != entries_before or any(v[1] == ground_ident[0] for v in entries_before.values())):
+            return False
+        target = ref()
+        if target is not None and identity(target) != usable_id:
+            return False
+        gone_or_locked = target is None or not pickup_interactable(target)
+        if new_handle is None or not gone_or_locked:
+            return None
+        self.calibrated_by_category[category] = (use_type, use_name, scope_ids, now + self.max_age, witness, dist)
+        self.report(f'CALIBRATED: category={category} UseType={use_name} bWasHeld=False '
+                    f'handle={new_handle} instance={ground_ident[0]} qty={ground_ident[1]}')
+        return True
+
+    def poll_receipt(self):
+        if self.deferred is None or self._busy or self._self_dispatching:
+            return False
+        self._busy = True
+        try:
+            pending, refs = self.deferred
+            result = self._receipt(pending, refs, self.clock())
+            if result is not None:
+                self.deferred = None
+            return result is True
+        except Exception:
+            self.deferred = None
+            return False
+        finally:
+            self._busy = False
 
     def get_calibration(self, category, scope_ids, now, witness=None, dist=None):
         entry = self.calibrated_by_category.get(category)
@@ -300,12 +355,13 @@ class ManualPickupCalibrator:
 
     def on_pre(self, obj, args):
         self.pending = None
+        self.deferred = None
         if self._busy or self._self_dispatching:
             return
         self._busy = True
         try:
             pc, pawn, state, ok = self.context()
-            if (ok is not True or pc.Class._path_name() != PC_CLASS
+            if (self.permission() is not True or ok is not True or pc.Class._path_name() != PC_CLASS
                     or identity(obj) != identity(pc)
                     or getattr(pc, 'HasAuthority', lambda: False)() is not True):
                 return
@@ -336,6 +392,7 @@ class ManualPickupCalibrator:
             if count_before >= capacity:
                 return
             eq_before = all_equipped_signature(pawn)
+            self._pending_refs = tuple(self.weak(o) for o in (pc, pawn, state))
             self.pending = (
                 (identity(pc), identity(pawn), identity(state)),
                 self.thread(),
@@ -381,23 +438,10 @@ class ManualPickupCalibrator:
             if (post_usable is None or identity(post_usable) != usable_id
                     or enum_name(post_type) != use_name or post_held is not was_held):
                 return
-            eq_after = all_equipped_signature(pawn)
-            if eq_after != eq_before:
-                self.report('CALIBRATE REJECT: manual pickup altered an equipped slot; ignoring')
-                return
-            _, _, entries_after = backpack_slot_entries(pc, pawn)
-            new_handle = exact_ground_to_backpack_addition(entries_before, entries_after, ground_ident)
-            if new_handle is None:
-                return
-            target = ref()
-            gone_or_locked = target is None or (identity(target) == usable_id and not pickup_interactable(target))
-            if not gone_or_locked:
-                return
-            self.calibrated_by_category[category] = (use_type, use_name, scope_ids, now + self.max_age, witness, dist)
-            self.report(
-                f'CALIBRATED: category={category} UseType={use_name} bWasHeld=False '
-                f'handle={new_handle} instance={ground_ident[0]} qty={ground_ident[1]}'
-            )
+            refs = self._pending_refs
+            result = self._receipt(pending, refs, now)
+            if result is None:
+                self.deferred = (pending, refs)
         except Exception:
             return
         finally:
@@ -519,6 +563,7 @@ class GearPickupCollector:
                 self.report('FAULT: outstanding native pickup cannot be cancelled; restart before rearming')
             self.record = None
             self.pending_receipt = None
+            self.calibrator.reset()
             self.report('STOP: auto gear pickup ' + reason)
 
     def _check_pending_receipt(self, pc, pawn, now):
@@ -566,6 +611,7 @@ class GearPickupCollector:
             if self.pending_receipt is not None:
                 return self._check_pending_receipt(pc, pawn, now)
             self.record = (refs, scope_ids, tid, now + self.interval)
+            self.calibrator.poll_receipt()
             if self.vacuum_contending() is True or self.calibrator.calibration_in_flight():
                 return False
             capacity, count_before, _ = backpack_slot_entries(pc, pawn)

@@ -3144,7 +3144,7 @@ def make_automation_lane(kind, session):
             p1 = point(vac_bound(pawn, 'K2_GetActorLocation', LOCATION, LOC_SIG)())
             p2 = point(vac_bound(actor, 'K2_GetActorLocation', LOCATION, LOC_SIG)())
             return math.sqrt(distance(p1, p2))
-        cal = ManualPickupCalibrator(context, sdk.unreal.WeakPointer, classify, category_of, time.monotonic, threading.get_ident, report_live, witness=lambda pc,pawn,a: collection_witness(pc,pawn,a,sdk.find_all), distance_fn=dist_fn)
+        cal = ManualPickupCalibrator(context, sdk.unreal.WeakPointer, classify, category_of, time.monotonic, threading.get_ident, report_live, witness=lambda pc,pawn,a: collection_witness(pc,pawn,a,sdk.find_all), distance_fn=dist_fn, permission=lambda: AUTOMATION_OPTIONS['gear_pickup'].value is True and automation_permitted() and gear_pickup_observers_live() and _backend is None)
         radius = normalize(VACUUM_RADIUS_PREF, VACUUM_RADIUS_PREF.value) * 100.0
         return GearPickupCollector(
             context, sdk.unreal.WeakPointer, use_fn, cal,
