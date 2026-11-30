@@ -1119,3 +1119,46 @@ class WorldDropTrial(DedicatedDropTrial):
             if original is not None:return self.hooks.Block,original
             self.fault=True;return None
         finally:self.busy=False
+
+
+class CombinedDropBinding:
+    """One event identity and disjoint APIs for both existing drop calculations."""
+    def __init__(self, dedicated, world):
+        if dedicated.event_id != world.event_id or set(dedicated.apis) & set(world.apis):
+            raise ValueError('combined loot bindings disagree')
+        self.dedicated,self.world=dedicated,world
+        self.event_id=world.event_id
+        self.names=(*dedicated.names,*world.names)
+        if len(set(self.names))!=len(self.names):raise ValueError('combined loot definitions overlap')
+        self.apis={**dedicated.apis,**world.apis}
+
+    def definition(self,name):
+        return (self.world if name==WORLD_TABLE else self.dedicated).definition(name)
+
+    def cell(self,handle):return self.world.cell(handle)
+    def param(self,value):return self.world.param(value)
+    def converter(self,path):return self.world.converter(path)
+
+
+class CombinedDropTrial(WorldDropTrial):
+    """Apply both disjoint probability routes inside one original DropLoot.
+
+    Shared event, deadline, reentrancy guard, registration and cleanup: never
+    independently arm overlapping trials, roll twice, or invoke a loot event.
+    """
+    event_label='combined dedicated and ordinary gear probability inside natural local DropLoot'
+    def __init__(self,scale,*args):
+        super().__init__(scale,*args)
+        self.hook_id='bl4_custom_combined_drop_r63';self.label='combined enemy drop probability'
+        self.dedicated_count=self.world_count=0
+
+    def pre(self,path,obj,args,ret,func):
+        before=self.count
+        if path==WORLD_GET:
+            result=super().pre(path,obj,args,ret,func)
+            self.world_count+=self.count-before
+        elif path in self.binding.dedicated.apis:
+            result=ContractRewardTrial.pre(self,path,obj,args,ret,func)
+            self.dedicated_count+=self.count-before
+        else:return None
+        return result
