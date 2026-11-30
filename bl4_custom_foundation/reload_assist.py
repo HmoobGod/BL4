@@ -61,6 +61,10 @@ def count(v):
     return v
 
 
+class MagazineSyncPending(ValueError):
+    """Transient replicated magazine disagreement on an already pinned weapon."""
+
+
 class ReloadAssist:
     def __init__(self,context,weak,api,fn,clock,thread,report,continuous=False,session_mode=False,track_outstanding_on_swap=False):
         self.context,self.weak,self.api,self.fn=context,weak,api,fn
@@ -69,7 +73,7 @@ class ReloadAssist:
         self.track_outstanding_on_swap=bool(track_outstanding_on_swap) and self.session_mode
         self.clock,self.thread,self.report=clock,thread,report
         self.record=None;self.fault=False;self.busy=False
-        self.recent=deque();self.swap_paused=False;self.reserve_paused=False
+        self.recent=deque();self.swap_paused=False;self.reserve_paused=False;self.sync_since=None
         self.event_live=lambda:False;self.event_start=None;self.event_complete=False;self.event_busy=False
         self._outstanding={}
         self.previous=None;self.empty_seen=False;self.idle_empty=False;self.waiting=False;self.saw_reload=False;self.completed=0;self.completion_samples=0;self.completion_deadline=0
@@ -186,12 +190,22 @@ class ReloadAssist:
         prop(maxattr._type,'Value','ZIntProperty')
         loaded,maximum=(count(f(w,index)) for f in self.api[:2])
         reserve=(count(pool.StoredAmmo),count(pool.SpareAmmo))
-        if loaded!=count(pool.LoadedAmmo) or loaded!=count(pool.ServerSyncedLoadedAmmo) or maximum!=count(maxattr.Value) or not 0<=loaded<=maximum or maximum==0:
+        synced=count(pool.ServerSyncedLoadedAmmo)
+        if loaded!=count(pool.LoadedAmmo) or maximum!=count(maxattr.Value) or not 0<=loaded<=maximum or maximum==0:
             raise ValueError('magazine readback disagreement')
         bound=w.ServerStartReloading
         if identity(bound.func)!=identity(self.fn) or bound.func._path_name()!=REQUEST:
             raise ValueError('bound reload function mismatch')
-        return objs,key,bound,loaded,maximum,reserve,str(w.CurrentState)
+        native_state=str(w.CurrentState)
+        if loaded!=synced:
+            # Only an already admitted, unchanged ordinary gun can wait for
+            # replication. New scope, bad counts and unknown states still stop.
+            if (self.session_mode and self.record is not None and key==self.record[1]
+                    and synced<=maximum and native_state in STATES
+                    and all(r() is not None and identity(r())==i for r,i in zip(self.record[0],key[0],strict=True))):
+                raise MagazineSyncPending('waiting for synchronized magazine')
+            raise ValueError('magazine readback disagreement')
+        return objs,key,bound,loaded,maximum,reserve,native_state
 
     def session_owner(self):
         pc,pawn,state,ok=self.context()
@@ -230,13 +244,13 @@ class ReloadAssist:
             now=self.clock();self.record=(tuple(self.weak(o) for o in objs),key,self.thread(),float("inf") if self.session_mode else now+30,now+.1)
             self.previous=None if waiting else loaded;self.empty_seen=False;self.idle_empty=False
             self.waiting=False;self.saw_reload=False;self.completed=0;self.completion_samples=0;self.completion_deadline=0
-            self.reset_event();self._outstanding.clear();self.recent.clear();self.swap_paused=waiting;self.reserve_paused=False
+            self.reset_event();self._outstanding.clear();self.recent.clear();self.swap_paused=waiting;self.reserve_paused=False;self.sync_since=None
         except Exception as e:self.report('HOLD: auto reload '+str(e)[:120]);return False
         self.report('EXPERIMENT: session reload armed (ten requests per rolling 30s; supported idle swaps)' if self.session_mode else 'EXPERIMENT: continuous reload armed for 30 sec' if self.continuous else 'EXPERIMENT: auto reload armed; one normal reload request within 30 sec');return True
 
     def stop(self,reason):
         if self.record is not None:
-            self.record=None;self.previous=None;self.empty_seen=False;self.idle_empty=False;self.reset_event();self._outstanding.clear()
+            self.record=None;self.previous=None;self.empty_seen=False;self.idle_empty=False;self.sync_since=None;self.reset_event();self._outstanding.clear()
             self.report('STOP: auto reload '+reason+'; an already started normal reload is not cancelled')
 
     def session_sample(self, snapshot):
@@ -258,7 +272,7 @@ class ReloadAssist:
                 if not self.track_outstanding_on_swap:raise ValueError('swap during unconfirmed reload')
                 self._park_outstanding(refs,key)
             if self.record is snapshot:
-                self.swap_paused=True;self.previous=None;self.empty_seen=False;self.idle_empty=False
+                self.swap_paused=True;self.previous=None;self.empty_seen=False;self.idle_empty=False;self.sync_since=None
                 self.record=(refs,key,tid,end,self.clock()+.1)
             return None
         sample=self.resolve(check_weapon=False)
@@ -275,6 +289,7 @@ class ReloadAssist:
         if not changed and any(r() is None or identity(r())!=i for r,i in zip(refs[3:],key[0][3:],strict=True)):
             raise ValueError('original weapon identity lost')
         if changed or self.swap_paused:
+            self.sync_since=None
             if self.waiting:
                 if not self.track_outstanding_on_swap:raise ValueError('swap during unconfirmed reload')
                 self._park_outstanding(refs,key)
@@ -308,6 +323,20 @@ class ReloadAssist:
             return None
         return sample
 
+    def wait_for_sync(self,snapshot,now):
+        if self.record is not snapshot:return
+        if self.sync_since is None:
+            self.sync_since=now
+            self.report('PAUSE: magazine synchronization; no reload until counts agree')
+        if self.record is not snapshot:return
+        if now-self.sync_since>=2.0 or (self.waiting and now>=self.completion_deadline):
+            self.stop('magazine synchronization timed out');return
+        refs,key,tid,end,_=snapshot
+        self.record=(refs,key,tid,end,now+.1)
+        # Never transfer an empty witness across the gap; keep only an
+        # outstanding request receipt, with its original completion deadline.
+        self.previous=None;self.empty_seen=False;self.idle_empty=False;self.completion_samples=0
+
     def tick(self,permitted):
         if self.record is None or self.busy:return
         refs,key,tid,end,due=self.record;now=self.clock()
@@ -319,8 +348,14 @@ class ReloadAssist:
                 sample=self.session_sample(snapshot) if self.session_mode else self.resolve()
                 if sample is None:return
                 _,_,_,loaded,maximum,reserve,state=sample
+            except MagazineSyncPending:
+                self.wait_for_sync(snapshot,now);return
             except Exception as e:self.stop(str(e)[:120]);return
             if self.record is not snapshot:return
+            if self.sync_since is not None:
+                if now-self.sync_since>=2.0:
+                    self.stop('magazine synchronization timed out');return
+                self.sync_since=None
             self.record=(refs,key,tid,end,now+.1)
             # The last reserve rounds may legitimately be consumed by an in-flight
             # reload. Observe completion without issuing another request.
@@ -428,6 +463,9 @@ class ReloadAssist:
                         if observed[6]=='Reloading':self.saw_reload=True
                         elif observed[6]!='Active' or (observed[3]>0 and not self.event_ready()):
                             self.stop('unconfirmed immediate reload state');return
+                    except MagazineSyncPending:
+                        if self.record is not None:self.wait_for_sync(self.record,self.clock())
+                        return
                     except Exception as e:
                         self.stop('post-request observation failed: '+str(e)[:100]);return
                     self.report('EXPERIMENT: reload requested; waiting for native completion')

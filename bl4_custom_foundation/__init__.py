@@ -36,7 +36,7 @@ FAILED_XP_KEY = 'progress_enemy_xp'
 FAILED_XP_REASON = 'XP experiment failed; disabled pending a different mechanism.'
 NEW_MOVE_KEYS = frozenset(('ladder_ascend', 'ladder_descend', 'slam_height', 'ground_friction', 'braking_friction', 'slide_speed'))
 
-TITLE = 'BL4 Custom - Community Integration v0.7.61-experimental'
+TITLE = 'BL4 Custom - Community Integration v0.7.62-experimental'
 DESCRIPTION = 'Individual gameplay toggles; saved selections apply in eligible offline solo sessions. Experimental tests remain isolated.'
 
 
@@ -542,6 +542,15 @@ def native_rate_selection(ui, mode):
     return displayed_selection(option)
 
 
+def isolated_trial_button(ui, label):
+    """Keep the existing trial visible, with explicit safe restore as step one."""
+    if auto_master.value is True or _auto_owned or _automation_leases or (_controller is not None and _controller.records):
+        if ui.button('Restore All before '+label):
+            restore_all_ui()
+        return False
+    return ui.button(label)
+
+
 def draw():
     global _category, _status, _compact_view, _vacuum_radius, _focus_controls, _vacuum_high_gear
     if _backend is None or not mod.is_enabled:
@@ -554,8 +563,8 @@ def draw():
     if gui_close_pressed(ui):
         close_menu()
         return
-    ui.text('BL4 CUSTOM | v0.7.61-experimental')
-    ui.text_wrapped('Enable individual features; sliders save automatically. Isolated experimental tests require all gameplay toggles off.')
+    ui.text('BL4 CUSTOM | v0.7.62-experimental')
+    ui.text_wrapped('Sliders select values only. Enable a persistent feature or press its isolated Test button. If a trial shows Restore All before Test, restore first, then press Test again.')
     ui.text_wrapped('Restore All BEFORE travel, character changes, or network changes. Offline Local Only only.')
     global _offline_confirmed
     changed_auto, selected_auto = ui.checkbox(auto_consent.display_name+'##'+auto_consent.identifier, auto_consent.value is True)
@@ -817,7 +826,7 @@ def draw():
             ui.text_wrapped('Experimental main/side/micro mission table calculation; may change previews only, actual earned award unverified.')
             if ui.button('Test mission table '+('XP' if key=='progress_mission_xp' else 'Eridium')+' (30 sec)'):
                 activate_feature('mission_table_xp' if key=='progress_mission_xp' else 'mission_table_eridium',displayed_selection(o))
-        if key=='progress_eridium' and displayed_selection(o)>1. and not health_fault() and not health_active() and auto_master.value is not True and ui.button('Test native Eridium pickup calculation (30 sec)'):
+        if key=='progress_eridium' and displayed_selection(o)>1. and not health_fault() and not health_active() and isolated_trial_button(ui, 'Test native Eridium pickup calculation (30 sec)'):
             activate_feature(ERIDIUM_OVERLAP_KEY,displayed_selection(o))
         if key=='progress_eridium' and not compact and displayed_selection(o)>1. and not health_fault() and not health_active() and auto_master.value is not True:
             ui.text_wrapped('Separate local difficulty Eridium column trial; natural Eridium pickup only. Native payout unverified.')
@@ -841,7 +850,7 @@ def draw():
                 ui.text_wrapped('Continuous pickup cash requires native formula agreement. Decoded Eridium pickup data also references the cash formula; currency isolation is unverified. Cash can coexist with actor gun or paired category damage after cash is active. Changing cash restores dependent damage first; toggle it off/on to rearm after cash settles. Actual awards unverified.')
             if key == FAILED_XP_KEY:
                 ui.text_wrapped('Previous XP attribute transaction disabled. New experimental kill-event calculation only; actual XP gain unverified.')
-                if displayed_selection(o)>1. and not health_fault() and not health_active() and auto_master.value is not True and ui.button('Test native kill-event XP (30 sec)'):
+                if displayed_selection(o)>1. and not health_fault() and not health_active() and isolated_trial_button(ui, 'Test native kill-event XP (30 sec)'):
                     activate_feature(KILL_XP_EVENT_KEY,displayed_selection(o))
                 if not compact and displayed_selection(o)>1. and not health_fault() and not health_active() and auto_master.value is not True:
                     ui.text_wrapped('Alternative difficulty-column XP calculation: requires matching native effective XP readback; actual earned XP and raw bonus convention unverified.')
@@ -851,12 +860,12 @@ def draw():
                     if ui.button('Test base enemy XP (30 sec)'):
                         activate_feature(ENEMY_BASE_XP_EVENT_KEY,displayed_selection(o))
                 continue
-            if not health_fault() and not health_active() and auto_master.value is not True and ui.button('Test earned '+selected.display_name+' (30 sec)##reward_'+key):
+            if not health_fault() and not health_active() and isolated_trial_button(ui, 'Test earned '+selected.display_name+' (30 sec)##reward_'+key):
                 activate_feature(key, displayed_selection(selected))
             continue
         if key=='drops':
             ui.text_wrapped('Experimental dedicated and ordinary enemy gear pool probabilities. Natural local enemy loot only; actual drops unverified.')
-            if displayed_selection(o)>1. and not health_fault() and not health_active() and auto_master.value is not True and ui.button('Test combined enemy drop rate (30 sec)'):
+            if displayed_selection(o)>1. and not health_fault() and not health_active() and isolated_trial_button(ui, 'Test combined enemy drop rate (30 sec)'):
                 activate_feature(COMBINED_DROP_KEY,displayed_selection(o))
             if displayed_selection(o)>1. and not health_fault() and not health_active() and auto_master.value is not True and ui.button('Test dedicated drop rate (30 sec)'):
                 activate_feature(DEDICATED_DROP_KEY,displayed_selection(o))
@@ -885,7 +894,9 @@ def draw():
             activate_feature(RELOAD_TRIAL_KEY,displayed_selection(o))
         if key == 'fire_rate' and displayed_selection(o)!=1. and not health_fault() and not health_active() and auto_master.value is not True and ui.button('Test removable native fire rate (30 sec)'):
             activate_feature(FIRE_RATE_TRIAL_KEY,displayed_selection(o))
-        if key == 'fire_rate' and displayed_selection(o)!=1. and not health_fault() and not health_active() and auto_master.value is not True and ui.button('Test native weapon charge speed (30 sec)'):
+        if key == 'fire_rate':
+            ui.text_wrapped('Weapon charge speed: uses the Fire Rate selection; separate isolated test for an idle charge weapon.')
+        if key == 'fire_rate' and displayed_selection(o)!=1. and not health_fault() and not health_active() and isolated_trial_button(ui, 'Test native weapon charge speed (30 sec)'):
             activate_feature(CHARGE_TRIAL_KEY,displayed_selection(o))
         if key == 'damage':
             changed_backend,chosen_backend=ui.checkbox(GUN_ACTOR_BACKEND.display_name+'##'+GUN_ACTOR_BACKEND.identifier,GUN_ACTOR_BACKEND.value is True)
@@ -1038,7 +1049,7 @@ ATTRIBUTE_NAMES = ('Att_CombatXP_Multiplier', 'Att_PickupCash_Multiplier', 'Att_
 
 
 def attribute_report(sdk):
-    lines = ['BL4 Custom v0.7.61-experimental - read-only compatibility report',
+    lines = ['BL4 Custom v0.7.62-experimental - read-only compatibility report',
              'Read-only check. Native reward trials are independent; metadata is not proof of live behavior.']
     binding = sys.modules.get('unrealsdk.unreal')
     lines.append('FGbxDefPtr binding visible: ' + str(hasattr(binding, 'FGbxDefPtr')))
@@ -1271,7 +1282,7 @@ def _write_report(path, lines):
 def inspect_loot_readonly():
     global _loot_status, _additional_luck_choices
     _additional_luck_choices = ()
-    lines = ['BL4 Custom v0.7.61-experimental - read-only rarity diagnostic',
+    lines = ['BL4 Custom v0.7.62-experimental - read-only rarity diagnostic',
              'No gameplay writes; session report is a separate file.',
              f'F8 binding: {open_key.key!r}; mod enabled: {mod.is_enabled!r}']
     try:
@@ -1357,7 +1368,7 @@ def ensure_monitor():
         # Do not adopt, remove, or replace an existing identifier.
         before = hooks.has_hook(_MONITOR_PATH, kind, _MONITOR_ID)
         if before is not False:
-            raise ValueError('v0.7.61-experimental monitor identifier already exists or cannot be checked; remove duplicate SDKMOD copies if present')
+            raise ValueError('v0.7.62-experimental monitor identifier already exists or cannot be checked; remove duplicate SDKMOD copies if present')
         _monitor_attempted = True
         _monitor_add_result = hooks.add_hook(_MONITOR_PATH, kind, _MONITOR_ID, monitor_tick)
         after = hooks.has_hook(_MONITOR_PATH, kind, _MONITOR_ID)
@@ -1383,7 +1394,7 @@ def report_live(message):
     _loot_test_status = message
     _live_lines.append(message)
     try:
-        _write_report(loot_report_path(), ['BL4 Custom v0.7.61-experimental - community session control',
+        _write_report(loot_report_path(), ['BL4 Custom v0.7.62-experimental - community session control',
             'Offline Local Only owner prerequisite; privacy not independently verified.',
             'No direct grants, spawning, raw memory writes or save edits.'] + _live_lines[-150:])
         return True
@@ -3472,7 +3483,7 @@ def automation_tick():
                 elif kind in NATIVE_AUTO_OPTIONS:
                     _automation_status[kind]='Native '+lease.phase+' (gameplay unverified)'
                 elif kind=='reload' and hasattr(lease,'swap_paused'):
-                    _automation_status[kind] = 'Waiting for supported idle gun and reserve' if lease.swap_paused or lease.reserve_paused else 'Armed (gameplay unverified)'
+                    _automation_status[kind] = 'Waiting for synchronized magazine' if getattr(lease,'sync_since',None) is not None else 'Waiting for supported idle gun and reserve' if lease.swap_paused or lease.reserve_paused else 'Armed (gameplay unverified)'
                 elif kind=='skill_duration' and getattr(lease,'event_class',None) is not None:
                     _automation_status[kind] = 'Observed Cross-Fire active (gameplay unverified)' if lease.event_active else 'Waiting for a new local Cross-Fire activation'
                 elif kind in SKILL_FOLLOW and getattr(lease,'follow',False):
@@ -3521,7 +3532,7 @@ def enabled():
         auto_master.value = False  # legacy ON without any enabled features
     if auto_master.value is True and auto_consent.value is True:
         ensure_monitor()
-    print('[BL4 Custom] v0.7.61-experimental enabled; F8 opens menu. Enable individual features in F8.')
+    print('[BL4 Custom] v0.7.62-experimental enabled; F8 opens menu. Enable individual features in F8.')
 
 
 def disabled():

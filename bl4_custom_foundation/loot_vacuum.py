@@ -5,6 +5,7 @@ import math
 from heapq import nsmallest
 import re
 import struct
+import time
 from collections import Counter, deque
 from itertools import product
 from .gameplay_fields import identity
@@ -93,20 +94,30 @@ class AmmoNeedReader:
         return current/maximum
 
 
-def lazy_ammo_reader(sdk,bound):
-    # Optional read-only compatibility enhancement; no binding scan until an
-    # exact ammo candidate is encountered. Unsupported builds retain old path.
-    reader=None;attempted=False
+def lazy_ammo_reader(sdk,bound,clock=time.monotonic):
+    # A not-yet-loaded exact definition/function is a read-only readiness
+    # failure, not a permanently unsupported build. Retry at most three times
+    # per lease, with a two-second gap. Ambiguous or malformed bindings stop.
+    reader=None;attempts=0;next_due=0.;terminal=False
     def read(pawn,body):
-        nonlocal reader,attempted
-        if not attempted:
-            attempted=True
-            from .native_resource_rates import DEF
-            defs=[d for d in sdk.find_all('ScriptStruct',exact=False) if d._path_name()==DEF]
-            if len(defs)!=1:return None
-            fs=[f for f in sdk.find_all('Function',exact=False) if str(f.Name)=='GetValueOfAttribute']
-            reader=AmmoNeedReader(fs,bound,sdk.unreal.FGbxDefPtr,defs[0])
-        return reader(pawn,body) if reader is not None else None
+        nonlocal reader,attempts,next_due,terminal
+        if reader is None:
+            now=clock()
+            if terminal or attempts>=3 or now<next_due:return None
+            attempts+=1;next_due=now+2.
+            try:
+                from .native_resource_rates import DEF,LIB
+                defs=[d for d in sdk.find_all('ScriptStruct',exact=False) if d._path_name()==DEF]
+                if len(defs)>1:terminal=True;return None
+                if not defs:return None
+                fs=[f for f in sdk.find_all('Function',exact=False) if str(f.Name)=='GetValueOfAttribute' and f._path_name()==LIB+'GetValueOfAttribute']
+                if len(fs)>1:terminal=True;return None
+                if not fs:return None
+                reader=AmmoNeedReader(fs,bound,sdk.unreal.FGbxDefPtr,defs[0])
+            except Exception:
+                terminal=True
+                raise
+        return reader(pawn,body)
     return read
 
 

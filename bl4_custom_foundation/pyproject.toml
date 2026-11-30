@@ -1,6 +1,6 @@
 [project]
 name = "bl4_custom_foundation"
-version = "0.7.61"
+version = "0.7.62"
 description = "Experimental local combat, movement, rarity, recovery and automation."
 authors = [{name = "BL4 Custom Project"}]
 
