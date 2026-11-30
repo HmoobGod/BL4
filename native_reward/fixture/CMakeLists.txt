@@ -40,6 +40,13 @@ if(WIN32)
   add_executable(xp_entry_witness "${xpdir}/entry_witness.cpp" "${xpdir}/entry_witness_target.cpp"
     "${entry_decision}" "${entry_core}" "${entry_obj}")
   target_link_libraries(xp_entry_witness PRIVATE minhook Threads::Threads)
+  set(unwind_obj "${CMAKE_CURRENT_BINARY_DIR}/unwind_witness_target.obj")
+  add_custom_command(OUTPUT "${unwind_obj}"
+    COMMAND "${BL4_CLANG}" --target=x86_64-pc-windows-msvc -c "${xpdir}/unwind_witness_target.S" -o "${unwind_obj}"
+    DEPENDS "${xpdir}/unwind_witness_target.S" VERBATIM)
+  set_source_files_properties("${unwind_obj}" PROPERTIES GENERATED TRUE EXTERNAL_OBJECT TRUE)
+  add_executable(xp_unwind_witness "${xpdir}/trampoline_unwind.cpp" "${xpdir}/unwind_witness.cpp" "${unwind_obj}")
+  target_link_libraries(xp_unwind_witness PRIVATE minhook)
   if(MSVC)
     target_compile_options(reward_fixture PRIVATE /W4 /WX)
   endif()
@@ -59,5 +66,6 @@ add_test(NAME native_original_call_fixture COMMAND reward_fixture)
 
 if(WIN32)
   add_test(NAME native_xp_gateway_witness COMMAND xp_gateway_witness)
+  add_test(NAME native_xp_unwind_witness COMMAND xp_unwind_witness)
 endif()
 add_test(NAME native_xp_entry_witness COMMAND xp_entry_witness)
