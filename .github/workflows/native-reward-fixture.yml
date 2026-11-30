@@ -1,0 +1,29 @@
+name: Native reward fixture (off-game)
+on:
+  pull_request:
+    paths:
+      - 'native_reward/**'
+      - '.github/workflows/native-reward-fixture.yml'
+  push:
+    branches: ['experimental/native-reward-detour-fixture']
+    paths:
+      - 'native_reward/**'
+      - '.github/workflows/native-reward-fixture.yml'
+permissions:
+  contents: read
+jobs:
+  fixture:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Configure native fixture
+        run: cmake -S native_reward/fixture -B build-fixture -DCMAKE_BUILD_TYPE=Release
+      - name: Build fixture
+        run: cmake --build build-fixture --config Release
+      - name: Test actual original-call boundary
+        run: ctest --test-dir build-fixture -C Release --output-on-failure -V
