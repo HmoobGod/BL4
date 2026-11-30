@@ -1,7 +1,7 @@
 """Opt-in native removable weapon Damage modifier; never invokes an attack."""
-from .native_resource_rates import NativeRateTrial, WEAPON_MODE, WEAPON_FIRE, FIRE_RATE_MODE, RELOAD_MODE, WEAPON_RELOAD, EligibilityLost, close
+from .native_resource_rates import NativeRateTrial, WEAPON_MODE, WEAPON_FIRE, FIRE_RATE_MODE, RELOAD_MODE, WEAPON_RELOAD, CHARGE_MODE, WEAPON_CHARGE, EligibilityLost, close
 from .gameplay_fields import identity
-from .weapon_rates import capture, resolve, mode, is_fire, nested
+from .weapon_rates import capture, resolve, mode, is_fire, nested, prop, CHARGE_KEY
 
 
 class WeaponDamageTrial(NativeRateTrial):
@@ -43,9 +43,10 @@ class WeaponDamageTrial(NativeRateTrial):
 def local_resolver(binding,context,weak,trial_mode=WEAPON_MODE):
     scope=None
     reload=trial_mode==RELOAD_MODE
-    required=WEAPON_RELOAD if reload else WEAPON_FIRE
+    charge=trial_mode==CHARGE_MODE
+    required=WEAPON_CHARGE if charge else WEAPON_RELOAD if reload else WEAPON_FIRE
     def matches(b):
-        return (any(c._path_name()==required for c in (b.Class,*b.Class._superfields())) if reload else is_fire(b))
+        return (any(c._path_name()==required for c in (b.Class,*b.Class._superfields())) if reload or charge else is_fire(b))
     def find(cleanup=False):
         nonlocal scope
         pc,pawn,state,ok=context()
@@ -55,7 +56,7 @@ def local_resolver(binding,context,weak,trial_mode=WEAPON_MODE):
         d,dk=binding.definition(trial_mode)
         if scope is None:
             if cleanup:raise ValueError('no original weapon scope')
-            scope=capture(pawn,'reload' if reload else 'fire_rate' if trial_mode==FIRE_RATE_MODE else 'damage',weak)
+            scope=capture(pawn,CHARGE_KEY if charge else 'reload' if reload else 'fire_rate' if trial_mode==FIRE_RATE_MODE else 'damage',weak)
         w,b=scope['weapon'](),scope['behavior']()
         fields,eligible=resolve(pawn,scope)
         if (w.Class._path_name()!='/Script/OakGame.OakWeapon' or not any(c._path_name()==required and identity(c)==dk[-1][0] for c in (b.Class,*b.Class._superfields()))):
@@ -193,4 +194,38 @@ def make_fire_rate_trial(binding,context,weak,clock,thread,report,permission,sel
         return True
     trial=WeaponFireRateTrial(FIRE_RATE_MODE,binding,resolver,weak,clock,thread,report,allowed,
                               lambda k:(k[0],k[1][0]),selection=selection)
+    return trial
+
+
+class WeaponChargeTrial(WeaponFireRateTrial):
+    """Native charge duration only, no fire, charge stack or ammo operation."""
+    def idle_charge(self, behavior):
+        d=prop(behavior.Class,'ChargeState','ZEnumProperty')
+        if d.Enum._path_name()!='/Script/OakGame.EWeaponChargeState' or getattr(behavior.ChargeState,'name',None)!='None':
+            raise ValueError('charge must be inactive before activation')
+
+    def dispatch_target(self,cleanup=False,restore_verify=False):
+        objs,key,d=super().dispatch_target(cleanup,restore_verify)
+        if not cleanup and not restore_verify and self.phase in ('idle','armed'):
+            self.idle_charge(objs[4])
+        return objs,key,d
+
+    def target_value(self,base):
+        value=super().target_value(base)
+        if not .05<=base<=60. or not .05<=value<=60.:
+            raise ValueError('charge duration outside experimental bound')
+        return value
+
+
+def make_charge_trial(binding,context,weak,clock,thread,report,permission,selection):
+    resolver=local_resolver(binding,context,weak,CHARGE_MODE)
+    def allowed():
+        if permission() is not True:return False
+        if trial.phase=='armed':
+            try:trial.dispatch_target()
+            except Exception:return False
+            return permission() is True
+        return True
+    trial=WeaponChargeTrial(CHARGE_MODE,binding,resolver,weak,clock,thread,report,allowed,
+                            lambda k:(k[0],k[1][0]),selection=selection)
     return trial

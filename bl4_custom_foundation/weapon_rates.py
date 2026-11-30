@@ -8,6 +8,8 @@ import re
 AMMO_KEYS = frozenset(('ammo_regen_rate', 'ammo_regen_delay'))
 FIRE_KEYS = frozenset(('damage', 'fire_rate', 'weapon_spread', 'weapon_recoil'))
 STATUS_KEY = 'weapon_status_damage'
+CHARGE_KEY = 'weapon_charge_speed'
+CHARGE_CLASS = '/Script/OakGame.WeaponBehavior_Charge'
 STATUS_CLASS = '/Script/OakGame.WeaponBehavior_OakStatusEffectModifier'
 STATUS_BASE = '/Script/GbxWeapon.WeaponBehavior_StatusEffectModifier'
 WEAPON_KEYS = FIRE_KEYS | frozenset(('reload', STATUS_KEY)) | AMMO_KEYS
@@ -146,7 +148,7 @@ def matching_behavior_entries(w, key, index, arr):
         m = re.fullmatch(r'UM([0-9]+)_[A-Za-z0-9_]+', name)
         if m is None or int(m.group(1)) != index:
             continue
-        if (key in FIRE_KEYS and is_fire(b)) or (key == 'reload' and str(b.Class.Name) == 'WeaponBehavior_StockReload') or (key in AMMO_KEYS and str(b.Class.Name) == 'WeaponBehavior_AmmoPool') or (key == STATUS_KEY and b.Class._path_name() == STATUS_CLASS and any(c._path_name() == STATUS_BASE for c in b.Class._superfields())):
+        if (key == CHARGE_KEY and b.Class._path_name() == CHARGE_CLASS) or (key in FIRE_KEYS and is_fire(b)) or (key == 'reload' and str(b.Class.Name) == 'WeaponBehavior_StockReload') or (key in AMMO_KEYS and str(b.Class.Name) == 'WeaponBehavior_AmmoPool') or (key == STATUS_KEY and b.Class._path_name() == STATUS_CLASS and any(c._path_name() == STATUS_BASE for c in b.Class._superfields())):
             if live(b) in found or token(b.Outer) != token(w):
                 raise ValueError('ambiguous or foreign weapon behavior')
             found[live(b)] = b
@@ -167,7 +169,7 @@ def fields(b, key):
         return result
     name = {'damage': 'damage', 'fire_rate': 'firerate', 'weapon_spread': 'spread',
             'weapon_recoil': 'RecoilScale', 'reload': 'ReloadTime',
-            'ammo_regen_rate': 'RegenRate', 'ammo_regen_delay': 'ConsumeRegenDelay'}[key]
+            'ammo_regen_rate': 'RegenRate', 'ammo_regen_delay': 'ConsumeRegenDelay', CHARGE_KEY: 'ChargeTime'}[key]
     return pair(nested(b, name, 'GbxAttributeFloat'))
 
 
@@ -241,7 +243,7 @@ def capture(pawn, key, weak):
     index = mode(w)
     b = matching_behavior(w, key, index)
     witness = damage_witness(w, index, b) if key == 'damage' else None
-    if key == STATUS_KEY:
+    if key in (STATUS_KEY, CHARGE_KEY):
         witness = status_weapon_witness(w, index)
     if key in AMMO_KEYS:
         # Require ordinary stock-reload behavior and existing positive native regen.
@@ -271,7 +273,7 @@ def resolve(pawn, scope):
                 witness_ok = damage_witness(w, scope['mode'], current) == scope['damage_witness']
             except (AttributeError, TypeError, ValueError):
                 witness_ok = False
-    if scope['key'] == STATUS_KEY:
+    if scope['key'] in (STATUS_KEY, CHARGE_KEY):
         try:
             witness_ok = status_weapon_witness(w, scope['mode']) == scope['damage_witness']
         except (AttributeError, TypeError, ValueError):

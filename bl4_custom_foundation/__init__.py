@@ -19,6 +19,7 @@ MELEE_TRIAL_KEY = 'native_melee_damage'
 CATEGORY_DAMAGE_KEYS = frozenset(('native_gadget_damage','native_action_skill_damage'))
 RELOAD_TRIAL_KEY = 'native_weapon_reload'
 FIRE_RATE_TRIAL_KEY = 'native_weapon_fire_rate'
+CHARGE_TRIAL_KEY = 'native_weapon_charge_speed'
 KILL_XP_EVENT_KEY = 'kill_xp_event'
 DIFFICULTY_XP_EVENT_KEY = 'difficulty_xp_event'
 ENEMY_BASE_XP_EVENT_KEY = 'enemy_base_xp_event'
@@ -848,6 +849,8 @@ def draw():
             activate_feature(RELOAD_TRIAL_KEY,displayed_selection(o))
         if key == 'fire_rate' and displayed_selection(o)!=1. and not health_fault() and not health_active() and auto_master.value is not True and ui.button('Test removable native fire rate (30 sec)'):
             activate_feature(FIRE_RATE_TRIAL_KEY,displayed_selection(o))
+        if key == 'fire_rate' and displayed_selection(o)!=1. and not health_fault() and not health_active() and auto_master.value is not True and ui.button('Test native weapon charge speed (30 sec)'):
+            activate_feature(CHARGE_TRIAL_KEY,displayed_selection(o))
         if key == 'damage':
             changed_backend,chosen_backend=ui.checkbox(GUN_ACTOR_BACKEND.display_name+'##'+GUN_ACTOR_BACKEND.identifier,GUN_ACTOR_BACKEND.value is True)
             if changed_backend:set_auto_setting(GUN_ACTOR_BACKEND,chosen_backend)
@@ -1501,11 +1504,11 @@ def begin_blackboard_reward(key, selection):
     if key == FAILED_XP_KEY:
         raise ValueError(FAILED_XP_REASON)
     from .blackboard_rewards import Binding, Trial, EridiumFormulaBinding, EridiumFormulaTrial, GunFormulaBinding, GunFormulaTrial, CashFormulaBinding, CashFormulaTrial, CashPrimaryBinding, CashPrimaryTrial, choose_cash_trial, MeleeBinding, MeleeTrial, CategoryDamageBinding, CategoryDamageTrial, SPECS, DEF
-    if key not in REWARD_KEYS | CATEGORY_DAMAGE_KEYS | {MELEE_TRIAL_KEY,GUN_TRIAL_KEY,RELOAD_TRIAL_KEY,FIRE_RATE_TRIAL_KEY} or health_fault() or health_active() or (_controller is not None and (_controller.records or _controller.fault)) or _automation_leases:
+    if key not in REWARD_KEYS | CATEGORY_DAMAGE_KEYS | {MELEE_TRIAL_KEY,GUN_TRIAL_KEY,RELOAD_TRIAL_KEY,FIRE_RATE_TRIAL_KEY,CHARGE_TRIAL_KEY} or health_fault() or health_active() or (_controller is not None and (_controller.records or _controller.fault)) or _automation_leases:
         raise ValueError('restore existing features before isolated reward trial')
     sdk=sys.modules['unrealsdk'];u=sdk.unreal
     defs=[d for d in sdk.find_all('ScriptStruct',exact=False) if d._path_name()==DEF]
-    if len(defs)!=1 and key not in (GUN_TRIAL_KEY,RELOAD_TRIAL_KEY,FIRE_RATE_TRIAL_KEY):raise ValueError('native attribute definition struct unavailable')
+    if len(defs)!=1 and key not in (GUN_TRIAL_KEY,RELOAD_TRIAL_KEY,FIRE_RATE_TRIAL_KEY,CHARGE_TRIAL_KEY):raise ValueError('native attribute definition struct unavailable')
     fs=[f for f in sdk.find_all('Function',exact=False) if str(f.Name) in SPECS]
     session=bound_session(sdk)
     def permitted():
@@ -1515,11 +1518,11 @@ def begin_blackboard_reward(key, selection):
                 and _monitor_thread==threading.get_ident()
                 and hooks.has_hook(_MONITOR_PATH,hooks.Type.POST_UNCONDITIONAL,_MONITOR_ID) is True)
     args=(lambda:current_session(session),u.WeakPointer,time.monotonic,threading.get_ident,report_live,permitted)
-    if key in (RELOAD_TRIAL_KEY,FIRE_RATE_TRIAL_KEY):
+    if key in (RELOAD_TRIAL_KEY,FIRE_RATE_TRIAL_KEY,CHARGE_TRIAL_KEY):
         from .native_resource_rates import NativeBinding, SPECS as RATE_SPECS
-        from .native_weapon_damage import make_reload_trial, make_fire_rate_trial
+        from .native_weapon_damage import make_reload_trial, make_fire_rate_trial, make_charge_trial
         native=NativeBinding([f for f in sdk.find_all('Function',exact=False) if str(f.Name) in RATE_SPECS],loot_bound,u.FGbxDefPtr,u.WrappedStruct)
-        _health_pulse=(make_reload_trial if key==RELOAD_TRIAL_KEY else make_fire_rate_trial)(native,*args,selection)
+        _health_pulse=(make_reload_trial if key==RELOAD_TRIAL_KEY else make_charge_trial if key==CHARGE_TRIAL_KEY else make_fire_rate_trial)(native,*args,selection)
         _health_pulse.begin()
         return
     if key in CATEGORY_DAMAGE_KEYS:
@@ -1972,7 +1975,7 @@ def activate_feature(key, selection):
             raise ValueError('fault latched; exit game')
         if health_active():
             raise ValueError('stop isolated health recovery first')
-        if key in REWARD_KEYS | CONTRACT_KEYS.keys() | {REWARD_SESSION_KEY,COMBINED_DROP_KEY,WORLD_DROP_KEY,DEDICATED_DROP_KEY,KILL_XP_EVENT_KEY,DIFFICULTY_XP_EVENT_KEY,ENEMY_BASE_XP_EVENT_KEY,ERIDIUM_OVERLAP_KEY,DIFFICULTY_ERIDIUM_KEY,INDEPENDENT_CURRENCY_KEY,ADDITIONAL_LUCK_KEY} | CATEGORY_DAMAGE_KEYS | {MELEE_TRIAL_KEY,GUN_TRIAL_KEY,RELOAD_TRIAL_KEY,FIRE_RATE_TRIAL_KEY,'native_rate_gear_luck','native_rate_health','native_rate_cooldown','native_rate_duration','native_rate_missing_health','native_rate_shield_idle_rate','native_rate_shield_idle_delay','health_pulse','health_overtime','health_regen_native','shield_regen_native','shield_pulse','skill_cooldown','skill_duration','repair_assist','repair_assist_continuous','reload_assist','reload_continuous','loot_vacuum','loot_vacuum_continuous'} and _controller is not None and _controller.records:
+        if key in REWARD_KEYS | CONTRACT_KEYS.keys() | {REWARD_SESSION_KEY,COMBINED_DROP_KEY,WORLD_DROP_KEY,DEDICATED_DROP_KEY,KILL_XP_EVENT_KEY,DIFFICULTY_XP_EVENT_KEY,ENEMY_BASE_XP_EVENT_KEY,ERIDIUM_OVERLAP_KEY,DIFFICULTY_ERIDIUM_KEY,INDEPENDENT_CURRENCY_KEY,ADDITIONAL_LUCK_KEY} | CATEGORY_DAMAGE_KEYS | {MELEE_TRIAL_KEY,GUN_TRIAL_KEY,RELOAD_TRIAL_KEY,FIRE_RATE_TRIAL_KEY,CHARGE_TRIAL_KEY,'native_rate_gear_luck','native_rate_health','native_rate_cooldown','native_rate_duration','native_rate_missing_health','native_rate_shield_idle_rate','native_rate_shield_idle_delay','health_pulse','health_overtime','health_regen_native','shield_regen_native','shield_pulse','skill_cooldown','skill_duration','repair_assist','repair_assist_continuous','reload_assist','reload_continuous','loot_vacuum','loot_vacuum_continuous'} and _controller is not None and _controller.records:
             raise ValueError('restore active modifiers before isolated health recovery')
         if not mod.is_enabled:
             raise ValueError('mod disabled')
@@ -2047,7 +2050,7 @@ def execute_activation(key, selection):
     if key in CONTRACT_KEYS:
         begin_contract_reward(CONTRACT_KEYS[key],selection)
         return
-    if key in REWARD_KEYS | CATEGORY_DAMAGE_KEYS | {MELEE_TRIAL_KEY,GUN_TRIAL_KEY,RELOAD_TRIAL_KEY,FIRE_RATE_TRIAL_KEY}:
+    if key in REWARD_KEYS | CATEGORY_DAMAGE_KEYS | {MELEE_TRIAL_KEY,GUN_TRIAL_KEY,RELOAD_TRIAL_KEY,FIRE_RATE_TRIAL_KEY,CHARGE_TRIAL_KEY}:
         begin_blackboard_reward(key, selection)
         return
     if key in ('loot_vacuum','loot_vacuum_continuous'):

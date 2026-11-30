@@ -26,8 +26,10 @@ LUCK_MODE='gear_luck'
 WEAPON_MODE='weapon_damage'
 RELOAD_MODE='weapon_reload'
 FIRE_RATE_MODE='weapon_fire_rate'
+CHARGE_MODE='weapon_charge_speed'
+WEAPON_CHARGE='/Script/OakGame.WeaponBehavior_Charge'
 WEAPON_RELOAD='/Script/GbxWeapon.WeaponBehavior_Reload'
-WEAPON_MODES=frozenset((WEAPON_MODE,RELOAD_MODE,FIRE_RATE_MODE))
+WEAPON_MODES=frozenset((WEAPON_MODE,RELOAD_MODE,FIRE_RATE_MODE,CHARGE_MODE))
 FORGE_MODE='forge_cooldown'
 FORGE_RESOURCE='Resource_Paladin_ActionSkill_Forgeskill_Cooldown'
 CONTAGION_MODE='contagion_cooldown'
@@ -63,6 +65,7 @@ TARGETS={
     CONTAGION_MODE: ('Att_Corpohacker_ActionSkill_Contagion_Contagion_CooldownRate','ActiveRegenerationRate',HEALTH_CONTEXT,CONTAGION_RESOURCE,'ScaleMultiply',2.),
     RELOAD_MODE: ('weapon_reload_time','ReloadTime',WEAPON_CONTEXT,WEAPON_RELOAD,'ScaleMultiply',.5),
     FIRE_RATE_MODE: ('weapon_fire_rate','FireRate',WEAPON_CONTEXT,WEAPON_FIRE,'ScaleMultiply',2.),
+    CHARGE_MODE: ('weapon_charge_time','ChargeTime',WEAPON_CONTEXT,WEAPON_CHARGE,'ScaleMultiply',.5),
     WEAPON_MODE: ('weapon_damage','Damage',WEAPON_CONTEXT,WEAPON_FIRE,'ScaleMultiply',2.),
     LUCK_MODE: ('att_luck_gear','Category',LUCK_CONTEXT,'LuckCategory_Gear','ScaleMultiply',2.),
     'shieldpassive': ('shield_resource_passive_pct_regen','PassivePercentRegenerationRate',HEALTH_CONTEXT,'Shield','PostAdd',.001),
@@ -93,9 +96,9 @@ def trial_amount(mode,selection=None):
     """Health selection scales the .001 additive increment, skill selection is a speed/duration factor."""
     if mode not in TARGETS:raise ValueError('unknown native rate trial')
     if selection is None:return TARGETS[mode][-1]
-    if mode==RELOAD_MODE:
+    if mode in (RELOAD_MODE,CHARGE_MODE):
         if type(selection) not in (int,float) or not math.isfinite(selection) or not .5<=selection<=3 or selection==1:
-            raise ValueError('choose .5–3x reload speed other than 1x')
+            raise ValueError('choose .5–3x reload/charge speed other than 1x')
         return 1./selection
     if mode==FIRE_RATE_MODE:
         if type(selection) not in (int,float) or not math.isfinite(selection) or not .5<=selection<=3 or selection==1:
