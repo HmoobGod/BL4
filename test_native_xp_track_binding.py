@@ -1,0 +1,52 @@
+"""Exercise actual reflected-layout resolver; no game or hook installation."""
+import unittest
+from test_foundation import Test
+from test_combat_r13 import Node, desc, arraydesc
+from test_double_jump_r52 import p,t
+
+class NativeXPTrackBinding(unittest.TestCase):
+    def setUp(self):
+        self.base=Test();self.base.setUp();self.addCleanup(self.base.tearDown)
+        from bl4_custom_foundation import xp_telemetry as x
+        self.x=x
+        token=t('SName','/Fixture.SName')
+        self.points=p('ExperiencePoints','ZUInt64Property',Offset_Internal=8,ElementSize=8)
+        entry=t('PlayerExperienceState',x.ENTRY,desc('ExperienceId',token),p('ExperienceLevel','ZIntProperty'),self.points,p('bIsUnlocked','ZBoolProperty'))
+        self.inner=desc('inner',entry);self.inner.ElementSize=32;self.inner.Offset_Internal=0
+        class Array(list):
+            def _get_address(self):return 0x2000
+        def row(n,l,v,addr):
+            r=Node(_type=entry,ExperienceId=Node(_type=token,decoded=n),ExperienceLevel=l,ExperiencePoints=v,bIsUnlocked=True)
+            r._get_address=lambda:addr
+            return r
+        self.arr=Array([row('Character',10,5000,0x4000),row('Specialization',2,1200,0x4020)])
+        self.ps=Node(Class=t('OakPlayerState',x.PLAYER,arraydesc('ExperienceState',self.inner)),ExperienceState=self.arr)
+        self.ps._get_address=lambda:0x1000
+        self.scope=[Node(PlayerState=self.ps),Node(),Node(),True]
+    def bind(self,name='Character'):
+        return self.x.native_track_binding(lambda:self.scope,lambda v:v.decoded,name)
+    def test_resolves_exact_unlocked_live_slots(self):
+        self.assertEqual(self.bind(),(0x1000,0x4000,5000))
+        self.assertEqual(self.bind('Specialization'),(0x1000,0x4020,1200))
+    def test_wrong_field_offset_rejected(self):
+        self.points.Offset_Internal=16
+        with self.assertRaises(ValueError):self.bind()
+    def test_wrong_stride_or_copied_wrapper_rejected(self):
+        self.arr[1]._get_address=lambda:0x5000
+        with self.assertRaises(ValueError):self.bind()
+    def test_locked_and_unknown_track_rejected(self):
+        self.arr[0].bIsUnlocked=False
+        for n in ('Character','Unknown'):
+            with self.assertRaises(ValueError):self.bind(n)
+    def test_scope_loss_rejected(self):
+        self.scope[3]=False
+        with self.assertRaises(ValueError):self.bind()
+    def test_reallocation_rejected(self):
+        calls=[0]
+        def context():
+            calls[0]+=1
+            if calls[0]==2:
+                self.arr[0]._get_address=lambda:0x6000
+                self.arr[1]._get_address=lambda:0x6020
+            return self.scope
+        with self.assertRaises(ValueError):self.x.native_track_binding(context,lambda v:v.decoded,'Character')

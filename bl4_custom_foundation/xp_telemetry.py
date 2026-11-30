@@ -75,3 +75,66 @@ class XpTelemetryObserver:
             self._last=rows;self._time=now;self._events.extend(result);return result
         except Exception:
             self.reset();return ()
+
+
+def native_track_binding(context, decode_id, name):
+    """Resolve one live, unlocked XP slot for the candidate native gateway.
+
+    Returns (PlayerState address, track address, current points). This is a
+    short-lived binding, not a pinned pointer or an earned-event authorization.
+    The caller must independently establish the gateway's owner register and
+    source event, and may use the result only synchronously on the game thread.
+    No direct native memory access and no writes.
+    """
+    wanted = token_text(name).casefold()
+
+    def sample():
+        pc,pawn,world,ok = context()
+        if ok is not True:
+            raise ValueError('ineligible XP scope')
+        ps = pc.PlayerState
+        scope = tuple(identity(o) for o in (pc,pawn,world,ps))
+        rows = snapshot_experience_tracks(ps,decode_id)
+        layout = prop(ps.Class,'ExperienceState','ZArrayProperty')
+        inner = layout.Inner
+        points = prop(inner.Struct,'ExperiencePoints','ZUInt64Property')
+        stride = inner.ElementSize
+        if (type(stride) is not int or not 16 <= stride <= 1024 or stride % 8
+                or inner.Offset_Internal != 0 or inner.ArrayDim != 1
+                or points.Offset_Internal != 8 or points.ElementSize != 8):
+            raise ValueError('native XP track layout mismatch')
+        arr = ps.ExperienceState
+        arr_address = identity(arr)
+        if len(arr) != len(rows):
+            raise ValueError('XP array size changed')
+        addresses = []
+        seen = {}
+        for i in range(len(rows)):
+            item = arr[i]
+            addr = identity(item)
+            if (addr > UINT64- stride or addr % 8 or identity(item._type) != identity(inner.Struct)
+                    or (i and addr != addresses[0]+i*stride)):
+                raise ValueError('XP wrapper is not a stable native-stride slot')
+            addresses.append(addr)
+            key = token_text(decode_id(item.ExperienceId)).casefold()
+            if key in seen:
+                raise ValueError('duplicate XP slot')
+            seen[key] = (addr,item.ExperienceLevel,item.ExperiencePoints,item.bIsUnlocked)
+        if len(arr) != len(rows) or set(seen) != {r[0].casefold() for r in rows}:
+            raise ValueError('XP slots changed')
+        for n,level,value,unlocked in rows:
+            if seen[n.casefold()][1:] != (level,value,unlocked):
+                raise ValueError('XP slot values changed')
+        if wanted not in seen or seen[wanted][3] is not True:
+            raise ValueError('requested XP track absent or locked')
+        if identity(ps.ExperienceState) != arr_address:
+            raise ValueError('XP array wrapper changed')
+        return scope,arr_address,stride,tuple(addresses),tuple(sorted(seen.items()))
+
+    first = sample()
+    second = sample()
+    if first != second:
+        raise ValueError('XP scope or backing slots changed')
+    scope,_,_,_,rows = second
+    addr,_,points,_ = dict(rows)[wanted]
+    return scope[3],addr,points
