@@ -79,24 +79,31 @@ bool inspect_push_prefix(const void* target,const void* trampoline,PushPrefix& o
     // The relay and pointer literal are not executable instructions in this table.
     out=p;return true;
 }
-TrampolineUnwind::~TrampolineUnwind() { if(registered_||metadata_)std::abort(); }
-bool TrampolineUnwind::install(const void* target,const void* trampoline) {
-    if(registered_||metadata_)return false;
-    PushPrefix p{};if(!inspect_push_prefix(target,trampoline,p))return false;
-    const auto code=reinterpret_cast<addr>(trampoline);
+namespace {
+DWORD64& reg(CONTEXT& c,unsigned n) {
+    switch(n){
+        case 3:return c.Rbx;case 5:return c.Rbp;case 6:return c.Rsi;case 7:return c.Rdi;
+        case 12:return c.R12;case 13:return c.R13;case 14:return c.R14;case 15:return c.R15;
+        default:std::abort();
+    }
+}
+}
+TrampolineUnwind::~TrampolineUnwind() { if(registered_||metadata_||owned_code_)std::abort(); }
+bool TrampolineUnwind::register_table(const void* ptr,const PushPrefix& p,unsigned executable_end) {
+    const auto code=reinterpret_cast<addr>(ptr);
     DWORD64 prior=0;if(RtlLookupFunctionEntry(code,&prior,nullptr))return false;
     metadata_=nearby(code);if(!metadata_)return false;
     const auto data=reinterpret_cast<addr>(metadata_);
     base_=std::min(code,data);
     auto* m=static_cast<u8*>(metadata_);
-    // Include the continuation jump in the relocated prologue region: it
-    // changes no stack state, and must not be mistaken for a return epilogue.
-    m[0]=1;m[1]=static_cast<u8>(p.length+6);m[2]=static_cast<u8>(p.count);m[3]=0;
+    // Actual copied stack-changing prologue only. Never rely on metadata to
+    // hide a terminal jump that Windows recognizes as an epilogue.
+    m[0]=1;m[1]=static_cast<u8>(p.length);m[2]=static_cast<u8>(p.count);m[3]=0;
     for(unsigned i=0;i<p.count;++i) {
         const auto j=p.count-1-i;m[4+2*i]=p.ends[j];m[5+2*i]=static_cast<u8>(p.registers[j]<<4);
     }
     function_.BeginAddress=static_cast<DWORD>(code-base_);
-    function_.EndAddress=static_cast<DWORD>(code-base_+p.length+6);
+    function_.EndAddress=static_cast<DWORD>(code-base_+executable_end);
     function_.UnwindData=static_cast<DWORD>(data-base_);
     DWORD old=0;
     if(!VirtualProtect(metadata_,4096,PAGE_READONLY,&old)||!RtlAddFunctionTable(&function_,1,base_)) {
@@ -104,11 +111,61 @@ bool TrampolineUnwind::install(const void* target,const void* trampoline) {
     }
     registered_=true;return true;
 }
+bool TrampolineUnwind::verify(const void* ptr,const PushPrefix& p,unsigned extra_boundary) {
+    const auto code=reinterpret_cast<DWORD64>(ptr);
+    for(unsigned n=0;n<=p.count+(extra_boundary?1:0);++n){
+        const auto count=std::min(n,p.count);
+        alignas(16) DWORD64 stack[64]{};auto* top=stack+32;*top=0x12345678;
+        CONTEXT c{};c.ContextFlags=CONTEXT_FULL;
+        c.Rip=code+(n>p.count?extra_boundary:(n?p.ends[n-1]:0));
+        c.Rsp=reinterpret_cast<DWORD64>(top-count);
+        for(unsigned i=0;i<p.count;++i){
+            const DWORD64 saved=0x1234+0x100*i;
+            reg(c,p.registers[i])=i<count?0:saved;
+            if(i<count)top[-static_cast<int>(i)-1]=saved;
+        }
+        DWORD64 base=0;auto f=RtlLookupFunctionEntry(c.Rip,&base,nullptr);
+        if(f!=&function_||base!=base_)return false;
+        PVOID handler=nullptr;DWORD64 frame=0;
+        RtlVirtualUnwind(0,base,c.Rip,f,&c,&handler,&frame,nullptr);
+        if(c.Rip!=*top||c.Rsp!=reinterpret_cast<DWORD64>(top+1))return false;
+        for(unsigned i=0;i<p.count;++i)if(reg(c,p.registers[i])!=0x1234+0x100*i)return false;
+    }
+    return true;
+}
+bool TrampolineUnwind::install(const void* target,const void* trampoline) {
+    if(registered_||metadata_||owned_code_)return false;
+    PushPrefix p{};if(!inspect_push_prefix(target,trampoline,p)||!register_table(trampoline,p,p.length+6))return false;
+    if(verify(trampoline,p,0))return true;
+    release_after_quiescence();return false;
+}
+bool TrampolineUnwind::install_owned(const void* target,const void* trampoline) {
+    if(registered_||metadata_||owned_code_)return false;
+    PushPrefix p{};if(!inspect_push_prefix(target,trampoline,p))return false;
+    owned_code_=VirtualAlloc(nullptr,4096,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);
+    if(!owned_code_)return false;
+    auto* out=static_cast<u8*>(owned_code_);
+    std::memcpy(out,target,p.length);
+    // Windows x64 entry ABI: R11 is volatile. LEA and the base+disp8
+    // indirect jump do not change flags or stack. Unlike MinHook's RIP-relative
+    // absolute jump, the mod=01 indirect jump is not a legal x64 epilogue.
+    const u8 transfer[]={0x4c,0x8d,0x1d,4,0,0,0,0x41,0xff,0x63,0};
+    std::memcpy(out+p.length,transfer,sizeof(transfer));
+    const addr destination=reinterpret_cast<addr>(target)+p.length;
+    std::memcpy(out+p.length+sizeof(transfer),&destination,sizeof(destination));
+    DWORD old=0;
+    if(!VirtualProtect(owned_code_,4096,PAGE_EXECUTE_READ,&old)||
+       !FlushInstructionCache(GetCurrentProcess(),owned_code_,p.length+sizeof(transfer)+8)||
+       !register_table(owned_code_,p,p.length+sizeof(transfer))||
+       !verify(owned_code_,p,p.length+7)){
+        release_after_quiescence();return false;
+    }
+    return true;
+}
 bool TrampolineUnwind::release_after_quiescence() {
-    if(!registered_)return metadata_==nullptr;
-    if(!RtlDeleteFunctionTable(&function_))return false;
-    registered_=false;
-    if(!VirtualFree(metadata_,0,MEM_RELEASE))return false;
-    metadata_=nullptr;return true;
+    if(registered_){if(!RtlDeleteFunctionTable(&function_))return false;registered_=false;}
+    if(metadata_){if(!VirtualFree(metadata_,0,MEM_RELEASE))return false;metadata_=nullptr;}
+    if(owned_code_){if(!VirtualFree(owned_code_,0,MEM_RELEASE))return false;owned_code_=nullptr;}
+    return true;
 }
 #endif
