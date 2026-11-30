@@ -208,6 +208,10 @@ class Controller:
             inventory_capacity.validate(inv, count, value, applying=applying)
         if applying and record['key'] == 'reload':
             weapon_rates.validate_reload_floor(record['weapon_scope'], (value,))
+        if applying and record['key'] == weapon_rates.CHARGE_KEY:
+            if self.stop_pending is not None or self.records.get(record['key']) is not record:
+                raise ValueError('charge activation interrupted')
+            weapon_rates.validate_targets(record['weapon_scope'], (value,))
         if values[index] != value:
             owner, field, _, _ = fields[index]
             setattr(owner, field, value)  # exact allowlisted reflected property only

@@ -13,7 +13,7 @@ CHARGE_KEY = 'weapon_charge_speed'
 CHARGE_CLASS = '/Script/OakGame.WeaponBehavior_Charge'
 STATUS_CLASS = '/Script/OakGame.WeaponBehavior_OakStatusEffectModifier'
 STATUS_BASE = '/Script/GbxWeapon.WeaponBehavior_StatusEffectModifier'
-WEAPON_KEYS = FIRE_KEYS | frozenset(('reload', STATUS_KEY)) | AMMO_KEYS
+WEAPON_KEYS = FIRE_KEYS | frozenset(('reload', STATUS_KEY, CHARGE_KEY)) | AMMO_KEYS
 STATES = frozenset(('Active', 'Using', 'Firing', 'Reloading'))
 
 
@@ -249,6 +249,26 @@ def status_weapon_witness(w, index):
     return live(fire), damage_witness(w, index, fire)
 
 
+def validate_charge_scope(w, index, behavior):
+    # Refuse competing charge classes for this mode, including subclasses.
+    candidates = []
+    for b in behavior_entries(w):
+        if b is None:
+            continue
+        m = re.fullmatch(r'UM([0-9]+)_[A-Za-z0-9_]+', str(b.Name))
+        if m is not None and int(m.group(1)) == index and any(c._path_name() == CHARGE_CLASS for c in (b.Class, *b.Class._superfields())):
+            candidates.append(b)
+    if len(candidates) != 1 or live(candidates[0]) != live(behavior):
+        raise ValueError('ambiguous mode-specific charge behavior')
+
+
+def validate_charge_idle(behavior):
+    desc = prop(behavior.Class, 'ChargeState', 'ZEnumProperty')
+    if (desc.Enum._path_name() != '/Script/OakGame.EWeaponChargeState'
+            or getattr(behavior.ChargeState, 'name', None) != 'None'):
+        raise ValueError('activate or update while charge is idle')
+
+
 def capture(pawn, key, weak):
     w = active_weapon(pawn)
     if weapon_state_name(w.CurrentState) != 'Active':
@@ -258,6 +278,9 @@ def capture(pawn, key, weak):
     witness = damage_witness(w, index, b) if key == 'damage' else None
     if key in (STATUS_KEY, CHARGE_KEY):
         witness = status_weapon_witness(w, index)
+    if key == CHARGE_KEY:
+        validate_charge_scope(w, index, b)
+        validate_charge_idle(b)
     if key in AMMO_KEYS:
         # Require ordinary stock-reload behavior and existing positive native regen.
         matching_behavior(w, 'reload', index)
@@ -289,6 +312,8 @@ def resolve(pawn, scope):
     if scope['key'] in (STATUS_KEY, CHARGE_KEY):
         try:
             witness_ok = status_weapon_witness(w, scope['mode']) == scope['damage_witness']
+            if scope['key'] == CHARGE_KEY:
+                validate_charge_scope(w, scope['mode'], current)
         except (AttributeError, TypeError, ValueError):
             witness_ok = False
     # Restore only the old, still-owned instance when mode/active weapon changes.
@@ -345,6 +370,10 @@ def validate_targets(scope, targets):
         validate_ammo(scope)
     if scope['key'] == 'reload':
         validate_reload_floor(scope, targets)
+    if scope['key'] == CHARGE_KEY:
+        validate_charge_idle(scope['behavior']())
+        if any(not .05 <= t <= 60. for t in targets):
+            raise ValueError('charge duration outside conservative bounds')
     if scope['key'] == STATUS_KEY and any(not 0 < t <= 100 for t in targets):
         raise ValueError('status damage target outside conservative bound')
 

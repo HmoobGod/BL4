@@ -481,6 +481,9 @@ for cls in (Wiring, AppendCompatibility):
 from test_sdk_weapon_enum import SDKWeaponEnumTests
 for t in flatten(loader.loadTestsFromTestCase(SDKWeaponEnumTests)):
     unique[t.id()]=t
+from test_persistent_charge import PersistentChargeTests
+for t in flatten(loader.loadTestsFromTestCase(PersistentChargeTests)):
+    unique[t.id()]=t
 assert all(not isinstance(t,unittest.loader._FailedTest) for t in unique.values())
 result=unittest.TextTestRunner(verbosity=2).run(unittest.TestSuite(unique.values()))
 raise SystemExit(not result.wasSuccessful())
