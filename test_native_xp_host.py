@@ -48,3 +48,22 @@ class NativeXPHostTests(unittest.TestCase):
         self.k.event(l);self.assertEqual(self.decide(),10)
     def test_missing_post_monitor_disarms(self):
         l=self.start();self.k.event(l);l.tick();self.assertEqual(self.decide(),10);self.assertFalse(self.f.hooks.entries)
+
+    def test_entry_host_forwards_only_exact_identifier_during_event(self):
+        tmp=tempfile.TemporaryDirectory();self.addCleanup(tmp.cleanup)
+        so=Path(tmp.name)/'entry.so'
+        subprocess.run(['c++','-std=c++17','-O2','-shared','-fPIC','-Wall','-Wextra','-Werror','native_reward/xp_site/decision.cpp','native_reward/reward_core.cpp','-o',str(so)],check=True)
+        lib=C.CDLL(str(so));U=C.c_uint64
+        lib.bl4_xp_configure_entry.argtypes=[C.c_void_p];lib.bl4_xp_configure_entry.restype=C.c_uint32
+        lib.bl4_xp_entry_decide.argtypes=[U]*3;lib.bl4_xp_entry_decide.restype=U
+        # Test-only nonexecuted trampoline sentinel; actual call tested in entry_witness.
+        self.assertEqual(lib.bl4_xp_configure_entry(1),1)
+        self.gate=self.H.NativeXPEntryGate(lib)
+        ident=self.addr+16
+        self.resolve.return_value=(self.owner,self.addr,1000,ident)
+        l=self.start();self.k.event(l)
+        self.assertTrue(self.resolve.call_args.kwargs['include_identifier'])
+        self.assertEqual(lib.bl4_xp_entry_decide(self.owner,ident+8,10),10)
+        self.assertEqual(lib.bl4_xp_entry_decide(self.owner,ident,10),20)
+        self.k.post(l);self.assertEqual(lib.bl4_xp_entry_decide(self.owner,ident,10),10)
+        self.k.event(l);l.stop('off');self.assertEqual(lib.bl4_xp_entry_decide(self.owner,ident,10),10)

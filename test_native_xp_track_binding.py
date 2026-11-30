@@ -68,3 +68,16 @@ class NativeXPTrackBinding(unittest.TestCase):
             setattr(value,field,original)
         self.arr[0].ExperienceId.InlineTokens.Name=123
         with self.assertRaises(ValueError):self.x.decode_single_experience_id(self.arr[0].ExperienceId)
+
+    def test_entry_binding_requires_inline_identifier_address(self):
+        token=self.arr[0].ExperienceId._type
+        token._path_name=lambda:'/Script/CoreUObject.SName'
+        desc_=next(p for p in self.inner.Struct._properties() if p.Name=='ExperienceId')
+        desc_.Offset_Internal=16;desc_.ElementSize=16
+        for i,item in enumerate(self.arr):
+            item.ExperienceId._get_address=lambda i=i:0x4010+i*32
+        got=self.x.native_track_binding(lambda:self.scope,lambda v:v.decoded,'Character',include_identifier=True)
+        self.assertEqual(got,(0x1000,0x4000,5000,0x4010))
+        self.arr[0].ExperienceId._get_address=lambda:0x8000
+        with self.assertRaises(ValueError):
+            self.x.native_track_binding(lambda:self.scope,lambda v:v.decoded,'Character',include_identifier=True)

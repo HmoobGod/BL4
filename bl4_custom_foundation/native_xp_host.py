@@ -21,7 +21,7 @@ class NativeXPGate:
         self._disarm.restype = None
         self._epoch = 0
 
-    def arm(self, owner, track, points, lane, factor):
+    def _prepare_arm(self, owner, track, points, lane, factor):
         if (any(type(v) is not int or not 0 <= v < 1<<64 for v in (owner,track,points))
                 or type(lane) is not int or lane not in (0,1)
                 or type(factor) is not int or not 11 <= factor <= 100
@@ -29,10 +29,29 @@ class NativeXPGate:
             self.disarm()
             return False
         self._epoch += 1
-        return self._arm(self._epoch, owner, track, points, lane, factor) == 1
+        return True
+
+    def arm(self, owner, track, points, lane, factor):
+        return self._prepare_arm(owner,track,points,lane,factor) and self._arm(self._epoch,owner,track,points,lane,factor)==1
 
     def disarm(self):
         self._disarm()
+
+
+class NativeXPEntryGate(NativeXPGate):
+    """Separate externally configured entry-mode DLL; no installation here."""
+    def __init__(self, library):
+        super().__init__(library)
+        self._arm = library.bl4_xp_arm_entry
+        self._arm.argtypes = [C.c_uint64]*4 + [C.c_uint32]*2 + [C.c_uint64]
+        self._arm.restype = C.c_uint32
+
+    def arm(self, owner, track, points, lane, factor, identifier):
+        if type(identifier) is not int or not 0 < identifier < 1<<64 or identifier%8:
+            self.disarm()
+            return False
+        return (self._prepare_arm(owner,track,points,lane,factor)
+                and self._arm(self._epoch,owner,track,points,lane,factor,identifier)==1)
 
 
 class NativeKillXPTrial(KillXPTrial):
@@ -95,7 +114,10 @@ class NativeKillXPTrial(KillXPTrial):
             if not self.gate() or self.stop_requested or self.fault:
                 self.native_gate.disarm()
                 return None
-            owner, slot, points = native_track_binding(self.context,None,self.track_name)
+            entry = isinstance(self.native_gate, NativeXPEntryGate)
+            binding = (native_track_binding(self.context,None,self.track_name,include_identifier=True)
+                       if entry else native_track_binding(self.context,None,self.track_name))
+            owner, slot, points = binding[:3]
             if (not self.gate() or self.stop_requested or not self.permission()
                     or not self.callback_ready() or not self._registered()
                     or self.clock() >= self.record[3] or owner != self._scope()[1][3]):
@@ -104,7 +126,7 @@ class NativeKillXPTrial(KillXPTrial):
             if self.stop_requested or self.fault or not self.gate():
                 self.stop('native XP event interrupted')
                 return None
-            if not self.native_gate.arm(owner,slot,points,self.track_lane,self.factor):
+            if not self.native_gate.arm(owner,slot,points,self.track_lane,self.factor,*binding[3:]):
                 self.stop('native XP gate not configured or arm rejected')
         except Exception:
             self.stop('native XP admission failed')

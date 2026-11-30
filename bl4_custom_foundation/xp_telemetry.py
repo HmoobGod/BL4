@@ -104,7 +104,7 @@ class XpTelemetryObserver:
             self.reset();return ()
 
 
-def native_track_binding(context, decode_id, name):
+def native_track_binding(context, decode_id, name, *, include_identifier=False):
     """Resolve one live, unlocked XP slot for the candidate native gateway.
 
     Returns (PlayerState address, track address, current points). This is a
@@ -148,11 +148,23 @@ def native_track_binding(context, decode_id, name):
             key = token_text(decode_id(item.ExperienceId)).casefold()
             if key in seen:
                 raise ValueError('duplicate XP slot')
-            seen[key] = (addr,item.ExperienceLevel,item.ExperiencePoints,item.bIsUnlocked)
+            ident = None
+            if include_identifier:
+                # Only an exact inline wrapper address is admissible at entry.
+                # Native callers with copied identifiers deliberately bypass.
+                d = prop(item._type,'ExperienceId','ZStructProperty')
+                off, size = d.Offset_Internal, d.ElementSize
+                if (type(off) is not int or type(size) is not int or off < 16 or off % 8
+                        or size <= 0 or off+size > stride or d.ArrayDim != 1
+                        or d.Struct._path_name() != '/Script/CoreUObject.SName'
+                        or identity(item.ExperienceId) != addr+off):
+                    raise ValueError('XP identifier wrapper is not in original native slot')
+                ident = addr+off
+            seen[key] = (addr,item.ExperienceLevel,item.ExperiencePoints,item.bIsUnlocked,ident)
         if len(arr) != len(rows) or set(seen) != {r[0].casefold() for r in rows}:
             raise ValueError('XP slots changed')
         for n,level,value,unlocked in rows:
-            if seen[n.casefold()][1:] != (level,value,unlocked):
+            if seen[n.casefold()][1:4] != (level,value,unlocked):
                 raise ValueError('XP slot values changed')
         if wanted not in seen or seen[wanted][3] is not True:
             raise ValueError('requested XP track absent or locked')
@@ -165,5 +177,5 @@ def native_track_binding(context, decode_id, name):
     if first != second:
         raise ValueError('XP scope or backing slots changed')
     scope,_,_,_,rows = second
-    addr,_,points,_ = dict(rows)[wanted]
-    return scope[3],addr,points
+    addr,_,points,_,ident = dict(rows)[wanted]
+    return (scope[3],addr,points,ident) if include_identifier else (scope[3],addr,points)

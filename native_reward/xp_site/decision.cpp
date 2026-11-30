@@ -24,21 +24,38 @@ static u64 binding_thread=0;
 static u64 owner=0, slot=0, points=0, epoch=0;
 static u32 lane=0, scale=0;
 static u32 armed=0;
+// Mutually exclusive entry/interior configurations for the entire DLL lifetime.
+static u32 entry_mode=0;
+static u64 entry_identifier=0;
 EXPORT u32 bl4_xp_configure(void* trampoline) {
     if (!trampoline || bl4_xp_resume || !current_thread()) return 0;
     binding_thread=current_thread(); bl4_xp_resume=trampoline; return 1;
 }
+EXPORT u32 bl4_xp_configure_entry(void* trampoline) {
+    if (!bl4_xp_configure(trampoline)) return 0;
+    entry_mode=1;
+    return 1;
+}
 EXPORT void bl4_xp_disarm() { __atomic_store_n(&armed,0,__ATOMIC_RELEASE); }
-EXPORT u32 bl4_xp_arm(u64 event_epoch,u64 player,u64 track,u64 before,u32 track_lane,u32 factor) {
+static u32 arm_impl(u64 event_epoch,u64 player,u64 track,u64 before,u32 track_lane,u32 factor,u64 identifier) {
     if (current_thread()!=binding_thread || !bl4_xp_resume) return 0;
     // Duplicate arm invalidates rather than replaces an in-flight event.
     if (__atomic_exchange_n(&armed,0,__ATOMIC_ACQ_REL)) return 0;
     if (!event_epoch || event_epoch<=epoch || !player || !track || track>~0ULL-8 || (track&7) ||
         track_lane>1 || factor<=10 || factor>100) return 0;
-    owner=player; slot=track; points=before; lane=track_lane; scale=factor; epoch=event_epoch;
+    owner=player; slot=track; points=before; lane=track_lane; scale=factor; epoch=event_epoch; entry_identifier=identifier;
     __atomic_store_n(&armed,1,__ATOMIC_RELEASE); return 1;
 }
-EXPORT u64 bl4_xp_decide(u64 player,u64 track,u64 delta,u64 total_cap) {
+EXPORT u32 bl4_xp_arm(u64 event_epoch,u64 player,u64 track,u64 before,u32 track_lane,u32 factor) {
+    if (entry_mode) return 0;
+    return arm_impl(event_epoch,player,track,before,track_lane,factor,0);
+}
+EXPORT u32 bl4_xp_arm_entry(u64 event_epoch,u64 player,u64 track,u64 before,u32 track_lane,u32 factor,u64 identifier) {
+    if (!entry_mode) return 0;
+    if (!identifier || (identifier&7)) { bl4_xp_disarm(); return 0; }
+    return arm_impl(event_epoch,player,track,before,track_lane,factor,identifier);
+}
+static u64 decide_impl(u64 player,u64 track,u64 delta,u64 total_cap) {
     const u64 tid=current_thread();
     if (!tid || tid!=binding_thread || !__atomic_load_n(&armed,__ATOMIC_ACQUIRE)) return delta;
     if (player!=owner || track!=slot) return delta;
@@ -55,4 +72,17 @@ EXPORT u64 bl4_xp_decide(u64 player,u64 track,u64 delta,u64 total_cap) {
     c.scale[lane]=scale;
     const Event e={1,lane,epoch,owner,tid,delta,limit,1,63};
     return bl4_reward_calculate(&c,&e);
+}
+
+EXPORT u64 bl4_xp_decide(u64 player,u64 track,u64 delta,u64 total_cap) {
+    return entry_mode ? delta : decide_impl(player,track,delta,total_cap);
+}
+// At entry the original routine has not yet calculated its progression cap.
+// Bound the input against overflow and the existing core's maximum; the
+// original routine remains responsible for its own native progression cap.
+// Require exact identity of the argument, not a guessed string/offset.
+EXPORT u64 bl4_xp_entry_decide(u64 player,u64 identifier,u64 delta) {
+    if (!entry_mode || current_thread()!=binding_thread ||
+        !__atomic_load_n(&armed,__ATOMIC_ACQUIRE) || player!=owner || identifier!=entry_identifier) return delta;
+    return decide_impl(player,slot,delta,~0ULL);
 }

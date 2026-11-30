@@ -1,0 +1,81 @@
+// Actual native entry gateway over a harmless independently written original.
+#include <cstdlib>
+#include <iostream>
+#include <thread>
+#ifdef _WIN32
+#include <windows.h>
+#include <MinHook.h>
+#endif
+using u64=unsigned long long; using u32=unsigned int;
+extern "C" u64 bl4_xp_entry_gateway(u64,u64,u64);
+extern "C" u32 bl4_xp_configure_entry(void*);
+extern "C" u32 bl4_xp_configure(void*);
+extern "C" u32 bl4_xp_arm(u64,u64,u64,u64,u32,u32);
+extern "C" u32 bl4_xp_arm_entry(u64,u64,u64,u64,u32,u32,u64);
+extern "C" void bl4_xp_disarm();
+extern "C" u64 bl4_xp_decide(u64,u64,u64,u64);
+extern "C" u64 witness_award(u64,u64,u64);
+extern "C" u64 witness_calls,witness_delta,witness_owner,witness_identifier;
+static unsigned checks=0;
+static void check(bool b) { ++checks; if(!b) { std::cerr<<"entry check failed: "<<checks<<'\n'; std::abort(); } }
+static u64 dispatch(u64 owner,u64 id,u64 delta) {
+#ifdef _WIN32
+    return witness_award(owner,id,delta);
+#else
+    return bl4_xp_entry_gateway(owner,id,delta);
+#endif
+}
+int main() {
+    alignas(8) u64 slot[4]={0,1000,0,0};
+    const u64 track=reinterpret_cast<u64>(slot), id=reinterpret_cast<u64>(slot+2);
+    const u64 owner=0x1000;
+    void* trampoline=reinterpret_cast<void*>(&witness_award);
+#ifdef _WIN32
+    // Check the actual linked gateway has Windows function-table coverage.
+    DWORD64 base=0;
+    auto entry=RtlLookupFunctionEntry(reinterpret_cast<DWORD64>(&bl4_xp_entry_gateway),&base,nullptr);
+    check(entry!=nullptr && base+entry->BeginAddress==reinterpret_cast<DWORD64>(&bl4_xp_entry_gateway));
+    check(MH_Initialize()==MH_OK);
+    const auto target=reinterpret_cast<void*>(&witness_award);
+    check(MH_CreateHook(target,reinterpret_cast<void*>(&bl4_xp_entry_gateway),&trampoline)==MH_OK);
+    check(trampoline && trampoline!=target);
+#endif
+    check(bl4_xp_configure_entry(trampoline)==1);
+    check(bl4_xp_configure(trampoline)==0);
+#ifdef _WIN32
+    check(MH_EnableHook(target)==MH_OK);
+#endif
+    auto expect=[&](u64 o,u64 i,u64 d,u64 actual) {
+        auto n=witness_calls;
+        check(dispatch(o,i,d)==(actual>25?25:actual));
+        check(witness_calls==n+1 && witness_owner==o && witness_identifier==i && witness_delta==actual);
+    };
+    u64 epoch=0;
+    auto arm=[&](u32 factor=20){return bl4_xp_arm_entry(++epoch,owner,track,slot[1],0,factor,id);};
+    expect(owner,id,10,10);
+    check(bl4_xp_arm(1,owner,track,slot[1],0,20)==0);
+    check(arm()==1);
+    expect(owner+1,id,10,10); expect(owner,id+8,10,10);
+    check(bl4_xp_decide(owner,track,10,2000)==10);
+    std::thread other([&]{expect(owner,id,10,10);});other.join();
+    expect(owner,id,10,20); expect(owner,id,10,10);
+    check(arm(30)==1);expect(owner,id,10,30); // native cap preserved
+    check(arm(15)==1);expect(owner,id,11,17);
+    check(arm()==1);bl4_xp_disarm();expect(owner,id,10,10);
+    check(arm()==1);++slot[1];expect(owner,id,10,10);--slot[1];
+    check(arm()==1);check(arm()==0);expect(owner,id,10,10);
+    check(arm(100)==1);expect(owner,id,100000001,100000001);
+    check(arm()==1);expect(owner,id,0,0);
+    check(arm()==1);check(bl4_xp_arm_entry(++epoch,owner,track,slot[1],0,20,id+1)==0);expect(owner,id,10,10);
+    check(slot[1]==1000);
+    bl4_xp_disarm();
+#ifdef _WIN32
+    check(MH_DisableHook(target)==MH_OK);
+    expect(owner,id,10,10);
+    check(MH_RemoveHook(target)==MH_OK);check(MH_Uninitialize()==MH_OK);
+    expect(owner,id,10,10);
+    std::cout<<checks<<" Windows MinHook entry gateway checks PASS\n";
+#else
+    std::cout<<checks<<" Linux compiled entry gateway checks PASS\n";
+#endif
+}
