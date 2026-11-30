@@ -321,23 +321,29 @@ KILL_NAME = 'Att_CombatXP_Multiplier'
 KILL_HOOK = 'bl4_custom_kill_xp_event_r63'
 
 
+def kill_event_identity(functions):
+    """Exact event descriptor independent of attribute getter availability."""
+    fs = [f for f in functions if f._path_name() == KILL_PATH]
+    if len(fs) != 1:
+        raise ValueError('exact kill award required')
+    f = fs[0]; ps = tuple(f._properties())
+    if (f.Outer._path_name() != KILL_PATH.rsplit(':',1)[0] or f.NumParams != 2
+            or tuple((str(p.Name),type(p).__name__,p.PropertyClass._path_name()) for p in ps) !=
+                (('ContextActor','ZObjectProperty','/Script/Engine.Actor'),('OptionalKiller','ZObjectProperty','/Script/OakGame.OakPlayerController'))
+            or any(p.ArrayDim != 1 for p in ps)):
+        raise ValueError('kill award signature mismatch')
+    obj = f.Outer.ClassDefaultObject
+    if identity(obj.AwardKillExperienceToParty.func) != identity(f):
+        raise ValueError('kill award binding mismatch')
+    return identity(f), identity(obj)
+
 class KillXPBinding(ContractBinding):
     def __init__(self, functions, def_type, def_struct):
         super().__init__(functions, def_type, def_struct)
         self.apis = {p:v for p,v in self.apis.items() if not v[2]}
-        fs = [f for f in functions if f._path_name() == KILL_PATH]
-        if len(fs) != 1 or not self.apis:
-            raise ValueError('exact kill award and float getter required')
-        f = fs[0]; ps = tuple(f._properties())
-        if (f.Outer._path_name() != KILL_PATH.rsplit(':',1)[0] or f.NumParams != 2
-                or tuple((str(p.Name),type(p).__name__,p.PropertyClass._path_name()) for p in ps) !=
-                    (('ContextActor','ZObjectProperty','/Script/Engine.Actor'),('OptionalKiller','ZObjectProperty','/Script/OakGame.OakPlayerController'))
-                or any(p.ArrayDim != 1 for p in ps)):
-            raise ValueError('kill award signature mismatch')
-        obj = f.Outer.ClassDefaultObject
-        if identity(obj.AwardKillExperienceToParty.func) != identity(f):
-            raise ValueError('kill award binding mismatch')
-        self.event_ids = identity(f), identity(obj)
+        if not self.apis:
+            raise ValueError('float getter required')
+        self.event_ids = kill_event_identity(functions)
 
     def definition(self, name):
         if name != KILL_NAME: raise ValueError('unsupported kill XP definition')
