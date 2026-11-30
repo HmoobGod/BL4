@@ -20,6 +20,9 @@ class NativeXPGate:
         self._disarm = library.bl4_xp_disarm
         self._disarm.argtypes = []
         self._disarm.restype = None
+        self._last_epoch = library.bl4_xp_last_epoch
+        self._last_epoch.argtypes = []
+        self._last_epoch.restype = C.c_uint64
         self._epoch = 0
 
     def _prepare_arm(self, owner, track, points, lane, factor):
@@ -29,7 +32,11 @@ class NativeXPGate:
                 or self._epoch >= (1<<64)-1):
             self.disarm()
             return False
-        self._epoch += 1
+        last = self._last_epoch()
+        if last >= (1<<64)-1:
+            self.disarm()
+            return False
+        self._epoch = max(self._epoch,last)+1
         return True
 
     def arm(self, owner, track, points, lane, factor):
@@ -178,6 +185,7 @@ class KillXPObservation(XPEventOnlyTrial):
         self.start_message = 'XP OBSERVE: armed for one natural local kill event, 30 seconds; no reward modification.'
         self.before = None
         self.observed = False
+        self.pre_seen = self.post_seen = self.admitted = 0
 
     def _sample(self):
         (pc,pawn,world,ps), ids = self._scope()
@@ -185,6 +193,20 @@ class KillXPObservation(XPEventOnlyTrial):
         if self._scope()[1] != ids or not self.permission():
             raise ValueError('XP observation scope changed')
         return rows
+
+    def _layouts(self, rows):
+        ids = self._scope()[1]
+        layouts = []
+        for name,level,points,unlocked in rows:
+            if unlocked:
+                try:
+                    binding = native_track_binding(self.context,None,name,include_identifier=True)
+                    layouts.append((name,binding[0]==ids[3] and binding[2]==points))
+                except Exception:
+                    layouts.append((name,False))
+        if self._sample()!=rows:
+            raise ValueError('XP observation layout snapshot changed')
+        return layouts
 
     def begin(self):
         if self.used or self.record is not None or self.fault:
@@ -194,6 +216,7 @@ class KillXPObservation(XPEventOnlyTrial):
                 raise ValueError('XP observation permission unavailable')
             rows = self._sample()
             self.report('XP OBSERVE tracks: '+repr(rows))
+            self.report('XP OBSERVE initial slot/inline layout matches '+repr(self._layouts(rows)))
         except Exception as exc:
             self.used = True
             self.report('HOLD: XP observation initial snapshot '+str(exc)[:120])
@@ -201,6 +224,8 @@ class KillXPObservation(XPEventOnlyTrial):
         return super().begin()
 
     def event_pre(self,obj,args,ret,func):
+        if self.record is not None and self.phase == 'active':
+            self.pre_seen = min(self.pre_seen+1,1000000)
         if self.before is not None:
             self.stop('nested XP observation')
             return None
@@ -209,17 +234,11 @@ class KillXPObservation(XPEventOnlyTrial):
             return None
         try:
             self.before = self._sample()
-            layouts = []
-            for name,level,points,unlocked in self.before:
-                if unlocked:
-                    try:
-                        binding = native_track_binding(self.context,None,name,include_identifier=True)
-                        layouts.append((name,binding[0]==self.record[1][3] and binding[2]==points))
-                    except Exception:
-                        layouts.append((name,False))
+            layouts = self._layouts(self.before)
             if (not self.gate() or not self._registered() or not self.permission()
                     or self.stop_requested or self._sample()!=self.before):
                 raise ValueError('XP observation preflight changed')
+            self.admitted = min(self.admitted+1,1000000)
             self.report('XP OBSERVE PRE: '+repr(self.before)+'; slot/inline layout matches '+repr(layouts))
         except Exception as exc:
             self.report('HOLD: XP observation pre '+str(exc)[:120])
@@ -227,6 +246,8 @@ class KillXPObservation(XPEventOnlyTrial):
         return None
 
     def event_post(self,obj,args,ret,func):
+        if self.record is not None and self.phase == 'active':
+            self.post_seen = min(self.post_seen+1,1000000)
         before = self.before
         self.before = None
         try:
@@ -256,4 +277,5 @@ class KillXPObservation(XPEventOnlyTrial):
         self.before = None
         super()._cleanup()
         if active:
+            self.report(f'XP OBSERVE dispatch counts: PRE={self.pre_seen}; POST={self.post_seen}; admitted PRE={self.admitted}')
             self.report('XP OBSERVE END: '+('one callback pair captured' if self.observed else 'no eligible complete callback pair captured')+'; no reward modification.')

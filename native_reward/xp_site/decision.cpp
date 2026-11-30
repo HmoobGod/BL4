@@ -36,6 +36,11 @@ EXPORT u32 bl4_xp_configure_entry(void* trampoline) {
     entry_mode=1;
     return 1;
 }
+// The DLL owns the monotonic epoch across Python trial recreation. Only the
+// configured thread may read it; a sentinel prevents a foreign host arming.
+EXPORT u64 bl4_xp_last_epoch() {
+    return bl4_xp_resume && current_thread()==binding_thread ? epoch : ~0ULL;
+}
 EXPORT void bl4_xp_disarm() { __atomic_store_n(&armed,0,__ATOMIC_RELEASE); }
 static u32 arm_impl(u64 event_epoch,u64 player,u64 track,u64 before,u32 track_lane,u32 factor,u64 identifier) {
     if (current_thread()!=binding_thread || !bl4_xp_resume) return 0;

@@ -67,3 +67,17 @@ class NativeXPHostTests(unittest.TestCase):
         self.assertEqual(lib.bl4_xp_entry_decide(self.owner,ident,10),20)
         self.k.post(l);self.assertEqual(lib.bl4_xp_entry_decide(self.owner,ident,10),10)
         self.k.event(l);l.stop('off');self.assertEqual(lib.bl4_xp_entry_decide(self.owner,ident,10),10)
+
+    def test_recreated_host_uses_native_epoch(self):
+        self.assertTrue(self.gate.arm(self.owner,self.addr,1000,0,20))
+        self.assertEqual(self.decide(),20)
+        self.gate.disarm()
+        next_gate=self.H.NativeXPGate(self.lib)
+        self.assertTrue(next_gate.arm(self.owner,self.addr,1000,0,20))
+        self.assertEqual(self.decide(),20)
+        self.assertEqual(self.decide(),10)
+    def test_recreated_host_cannot_replace_armed_event(self):
+        self.assertTrue(self.gate.arm(self.owner,self.addr,1000,0,20))
+        next_gate=self.H.NativeXPGate(self.lib)
+        self.assertFalse(next_gate.arm(self.owner,self.addr,1000,0,30))
+        self.assertEqual(self.decide(),10)

@@ -15,7 +15,7 @@ class XPObservationTests(unittest.TestCase):
     def start(self):
         f=self.f
         l=self.H.KillXPObservation([self.k.event_func.func],f.hooks,lambda:(f.pc,f.pawn,f.world,f.eligible),lambda o:lambda:o,lambda:f.now,lambda:f.tid,f.messages.append,lambda:f.allowed)
-        self.assertTrue(l.begin(),f.messages);self.addCleanup(l._cleanup);return l
+        self.assertTrue(l.begin(),f.messages);self.addCleanup(l._cleanup);self.bind.reset_mock();return l
     def post(self,l,enemy=None):
         return l.event_post(self.k.event_obj,Node(ContextActor=enemy or self.k.enemy,OptionalKiller=self.f.pc),None,self.k.event_func)
     def test_one_read_only_event(self):
@@ -46,4 +46,14 @@ class XPObservationTests(unittest.TestCase):
     def test_permission_withdrawal_drops_post(self):
         l=self.start();self.k.event(l);self.f.allowed=False;self.post(l);l.tick()
         self.assertFalse(self.f.hooks.entries);self.assertFalse(self.f.calls)
+        self.assertFalse(any('XP OBSERVE POST:' in s for s in self.f.messages))
+
+    def test_initial_layout_independent_of_event(self):
+        l=self.start()
+        self.assertTrue(any("initial slot/inline layout matches [('Character', True)]" in s for s in self.f.messages))
+        self.f.now=31.;l.tick()
+        self.assertTrue(any('PRE=0; POST=0; admitted PRE=0' in s for s in self.f.messages))
+    def test_rejected_callback_distinguished_from_no_dispatch(self):
+        l=self.start();self.k.event(l,killer=Node());self.post(l);self.f.now=31.;l.tick()
+        self.assertTrue(any('PRE=1; POST=1; admitted PRE=0' in s for s in self.f.messages))
         self.assertFalse(any('XP OBSERVE POST:' in s for s in self.f.messages))
