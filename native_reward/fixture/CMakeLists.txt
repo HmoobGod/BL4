@@ -43,8 +43,13 @@ if(WIN32)
     COMMAND "${BL4_CLANG}" --target=x86_64-pc-windows-msvc -c "${xpdir}/entry_gateway.S" -o "${entry_obj}"
     DEPENDS "${xpdir}/entry_gateway.S" "${xpdir}/decision.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/../reward_core.cpp" VERBATIM)
   set_source_files_properties("${entry_obj}" "${entry_decision}" "${entry_core}" PROPERTIES GENERATED TRUE EXTERNAL_OBJECT TRUE)
+  set(entry_target_obj "${CMAKE_CURRENT_BINARY_DIR}/xp_entry_witness_target.obj")
+  add_custom_command(OUTPUT "${entry_target_obj}"
+    COMMAND "${BL4_CLANG}" --target=x86_64-pc-windows-msvc -c "${xpdir}/entry_witness_target.S" -o "${entry_target_obj}"
+    DEPENDS "${xpdir}/entry_witness_target.S" VERBATIM)
+  set_source_files_properties("${entry_target_obj}" PROPERTIES GENERATED TRUE EXTERNAL_OBJECT TRUE)
   add_executable(xp_entry_witness "${xpdir}/entry_witness.cpp" "${xpdir}/entry_witness_target.cpp"
-    "${entry_decision}" "${entry_core}" "${entry_obj}")
+    "${xpdir}/trampoline_unwind.cpp" "${entry_target_obj}" "${entry_decision}" "${entry_core}" "${entry_obj}")
   target_link_libraries(xp_entry_witness PRIVATE minhook Threads::Threads)
   set(unwind_obj "${CMAKE_CURRENT_BINARY_DIR}/unwind_witness_target.obj")
   add_custom_command(OUTPUT "${unwind_obj}"

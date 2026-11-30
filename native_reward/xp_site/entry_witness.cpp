@@ -5,6 +5,8 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <MinHook.h>
+#include "trampoline_unwind.hpp"
+extern "C" BOOL WINAPI BL4_MH_SetVerifiedContinuation(LPVOID,LPVOID,UINT);
 #endif
 using u64=unsigned long long; using u32=unsigned int;
 extern "C" u64 bl4_xp_entry_gateway(u64,u64,u64);
@@ -39,6 +41,17 @@ int main() {
     const auto target=reinterpret_cast<void*>(&witness_award);
     check(MH_CreateHook(target,reinterpret_cast<void*>(&bl4_xp_entry_gateway),&trampoline)==MH_OK);
     check(trampoline && trampoline!=target);
+    // Integrate the actual XP gateway with the *validated owned* continuation.
+    // The library's original relocation is never configured as the XP resume.
+    PushPrefix prefix{};
+    check(inspect_push_prefix(target,trampoline,prefix));
+    TrampolineUnwind continuation;
+    check(!continuation.install(target,trampoline));
+    check(continuation.install_owned(target,trampoline));
+    auto* owned=continuation.owned_code();
+    check(owned && owned!=trampoline && owned!=target);
+    check(BL4_MH_SetVerifiedContinuation(target,owned,prefix.length));
+    trampoline=owned;
 #endif
     check(bl4_xp_configure_entry(trampoline)==1);
     check(bl4_xp_configure(trampoline)==0);
@@ -72,7 +85,14 @@ int main() {
 #ifdef _WIN32
     check(MH_DisableHook(target)==MH_OK);
     expect(owner,id,10,10);
+    // Single-threaded after the foreign-thread witness was joined. Disarm and
+    // disable before removal; release owned metadata only after quiescence.
     check(MH_RemoveHook(target)==MH_OK);check(MH_Uninitialize()==MH_OK);
+    expect(owner,id,10,10);
+    check(continuation.release_after_quiescence());
+    check(!continuation.registered());
+    // Do not invoke the gateway directly after its process-lifetime resume
+    // pointer is retired. This witness terminates with the DLL-equivalent core.
     expect(owner,id,10,10);
     std::cout<<checks<<" Windows MinHook entry gateway checks PASS\n";
 #else
