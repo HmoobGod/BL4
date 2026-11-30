@@ -3245,7 +3245,7 @@ def make_automation_lane(kind, session):
             lease=_automation_leases.get(kind)
             if adaptive_mode and lease is not None and lease.rate!=normalize(SKILL_RATES[kind],SKILL_RATES[kind].value):
                 raise ValueError('adaptive rate changed during callback')
-        if AUTOMATION_OPTIONS[kind].value is not True or not automation_permitted():
+        if not (vacuum_requested() if kind == 'vacuum' else AUTOMATION_OPTIONS[kind].value is True) or not automation_permitted():
             raise ValueError('persistent automation permission ended')
         conflict = recovery_conflict(kind)
         if conflict:

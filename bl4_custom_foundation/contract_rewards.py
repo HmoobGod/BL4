@@ -165,7 +165,9 @@ class ContractRewardTrial:
                 self.installed.append(path)
                 result = self.hooks.add_hook(path, self.hooks.Type.PRE, self.hook_id,
                                              lambda obj,args,ret,func,p=path:self.pre(p,obj,args,ret,func))
-                if result is not True or self.hooks.has_hook(path,self.hooks.Type.PRE,self.hook_id) is not True:
+                # UnrealSDK 3.2.0 appends a new identifier but returns False.
+                # All identifiers were absent before registration; require actual insertion.
+                if type(result) is not bool or self.hooks.has_hook(path,self.hooks.Type.PRE,self.hook_id) is not True:
                     raise ValueError('contract getter hook registration failed')
             if self._scope()[1] != ids or not self.permission() or not self._registered():
                 raise ValueError('contract hook admission changed')
@@ -377,7 +379,8 @@ class KillXPTrial(ContractRewardTrial):
                 raise ValueError('reward event hook identity unavailable')
             for k,cb in zip(kinds,(self.event_post,self.event_pre),strict=True):
                 self.event_hooks.append(k)
-                if self.hooks.add_hook(self.event_path,k,self.hook_id,cb) is not True or not self._registered():
+                result = self.hooks.add_hook(self.event_path,k,self.hook_id,cb)
+                if type(result) is not bool or not self._registered():
                     raise ValueError('reward event registration failed')
             self.report('EXPERIMENT: '+self.event_label+'; actual awards unverified.')
             return True
