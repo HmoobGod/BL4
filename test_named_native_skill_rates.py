@@ -14,9 +14,13 @@ class NamedNativeSkillRates(unittest.TestCase):
             cdo=f.Outer.ClassDefaultObject;name=f.Name
             def read(p,h,name=name):
                 self.assertIs(p,self.s.p)
-                idx=next(i for i,x in enumerate(self.s.h) if x is h)
-                value=self.s.val[idx]
-                return value*100. if name=='GetResourcePoolValue' else value
+                idx=next((i for i,x in enumerate(self.s.h) if x is h),None)
+                if idx is None:
+                    value=self.f.n.values[h._name]
+                    maximum=getattr(self,'charge_capacity',100.)
+                else:
+                    value=self.s.val[idx];maximum=100.
+                return value*maximum if name=='GetResourcePoolValue' else value
             read.func=f;setattr(cdo,name,read)
         def definition(m):
             self.assertEqual(m,self.mode);return self.f.defn,('exact named definition',self.mode)
@@ -58,6 +62,41 @@ class NamedNativeSkillRates(unittest.TestCase):
         self.s.d.AuxCooldownPoolDefs=[self.f.n.auxdef];self.f.n.values={'distinct_aux':.4};self.arm();self.f.no_mutation()
     def test_charge_not_admitted(self):
         self.f.n.add_charge();self.f.n.values[self.f.n.ch._name]=.5;self.arm();self.f.no_mutation()
+    def charged_shard(self):
+        self.select('phaseshard_cooldown')
+        self.f.n.add_charge();self.f.n.values[self.f.n.ch._name]=.5
+        self.charge_capacity=3.
+    def test_charged_shard_main_rate_and_restore(self):
+        self.charged_shard();self.arm();self.assertEqual(self.f.events,['add'],self.s.b.report())
+        self.assertEqual(self.f.rate,4.);self.assertEqual(self.f.n.values[self.f.n.ch._name],.5)
+        self.f.n.values[self.f.n.ch._name]=0.
+        self.s.advance(dt=.3);self.assertEqual(self.f.events,['add'])
+        self.f.finish();self.assertEqual(self.f.events,['add','remove']);self.assertEqual(self.f.rate,2.)
+        self.assertFalse(self.m.health_fault());self.assertEqual(self.f.n.direct+self.s.calls+self.f.n.n.calls,[])
+    def test_charged_shard_empty_initial_refused(self):
+        self.charged_shard();self.f.n.values[self.f.n.ch._name]=0.;self.arm();self.f.no_mutation()
+    def test_charged_shard_auxiliary_refused(self):
+        self.charged_shard();self.s.d.AuxCooldownPoolDefs=[self.f.n.auxdef];self.f.n.values['distinct_aux']=.4
+        self.arm();self.f.no_mutation()
+    def test_charged_shard_charge_alias_refused(self):
+        self.charged_shard();self.f.n.charge.ChargePoolHandle=self.s.h[0];self.arm();self.f.no_mutation()
+    def test_charged_shard_charge_capacity_change_removes_handle(self):
+        self.charged_shard();self.arm();self.assertEqual(self.f.events,['add'])
+        self.charge_capacity=4.;self.s.advance(dt=.3)
+        self.assertEqual(self.f.events,['add','remove']);self.assertEqual(self.f.rate,2.);self.assertTrue(self.m.health_fault())
+    def test_charged_shard_join_cleanup(self):
+        self.charged_shard();self.arm();self.assertEqual(self.f.events,['add'])
+        self.s.b.f.players=2;self.s.advance(dt=.3);self.s.advance(dt=.3)
+        self.assertEqual(self.f.events,['add','remove']);self.assertEqual(self.f.rate,2.);self.assertFalse(self.m.health_fault())
+    def test_charged_shard_persistent(self):
+        self.charged_shard();self.m.apply({'persistent_master':True,'persistent_offline':True,'persistent_native_rate_cooldown':True,'native_rate_selection_cooldown':2.})
+        for _ in range(4):self.s.advance(dt=.3)
+        self.assertEqual(self.f.events,['add'],str(self.m._automation_status));self.assertEqual(self.f.rate,4.)
+        self.m.restore_all_ui()
+        for _ in range(4):self.s.advance(dt=.3)
+        self.assertEqual(self.f.events,['add','remove']);self.assertEqual(self.f.rate,2.)
+    def test_charged_shard_bad_charge_read_refused(self):
+        self.charged_shard();self.f.n.values[self.f.n.ch._name]=1.1;self.arm();self.f.no_mutation()
     def test_peer_mismatch(self):
         old=self.S.direct_sample
         from unittest.mock import patch

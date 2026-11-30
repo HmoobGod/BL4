@@ -537,6 +537,7 @@ def make_local_resolver(mode,binding,context,ht,health_readers=None,skill_reader
     shield_scope=None
     vault_scope=None
     vault_max=None
+    charge_max=None
     def check_recovery_eligibility(pawn):
         from .weapon_rates import nested
         health=nested(pawn,'HealthState','OakCharacterHealthState')
@@ -544,7 +545,7 @@ def make_local_resolver(mode,binding,context,ht,health_readers=None,skill_reader
         if enum_name(pawn.HealthCondition) not in (None,'Healthy') or health.bCurrentlyDead is True or type(disabled) is int and disabled!=0:
             raise EligibilityLost('native recovery state no longer eligible')
     def resolve(include_peer=True,cleanup_only=False):
-        nonlocal shield_scope,vault_scope,vault_max
+        nonlocal shield_scope,vault_scope,vault_max,charge_max
         pc,pawn,state,ok=context()
         if ok is False and not cleanup_only:
             raise EligibilityLost('local native rate eligibility ended')
@@ -652,9 +653,20 @@ def make_local_resolver(mode,binding,context,ht,health_readers=None,skill_reader
                 from .skill_pulse import handle,direct_sample
                 idx=1 if mode==SCOURGE_DURATION_MODE else 0
                 expected=TARGETS[mode][3]
-                # Both actual resource handles must belong to the same unique
-                # ordinary action component. Never broaden to charge layouts.
-                if (named is not None or key[4][2] or skill_reader.direct_api is None
+                # Phase Shard's supplied cooked reference identifies a distinct
+                # charge component. Only its main rate is eligible, never the
+                # charge pool itself or any auxiliary pool. Other named layouts
+                # retain their ordinary-only admission.
+                extra=key[4][2]
+                charged=(mode=='phaseshard_cooldown' and named is not None and bool(extra))
+                if charged:
+                    charge,auxkeys,chargekeys=extra
+                    if (not any(charge) or auxkeys or not chargekeys or len(named[2])!=1
+                            or not close(named[1],maxes[0])):
+                        raise ValueError('exact Phase Shard main and distinct charge required')
+                elif named is not None or extra:
+                    raise ValueError('unsupported named charge or auxiliary layout')
+                if (skill_reader.direct_api is None
                         or handle(resources[idx],ht)!=handle(d.Context.ResourceDef,ht)
                         or resources[idx]._name!=expected
                         or (idx==1 and resources[0]._name!=NAMED_COOLDOWN_TARGETS['scourge_cooldown'][1])):
@@ -672,6 +684,23 @@ def make_local_resolver(mode,binding,context,ht,health_readers=None,skill_reader
                     if (again[1]!=key or tuple(identity(o) for o in again[0])!=tuple(identity(o) for o in objs)
                             or tuple(handle(h,ht) for h in again[3])!=tuple(handle(h,ht) for h in resources)):
                         raise ValueError('named skill layout changed during direct read')
+                    if charged:
+                        # Charges may naturally change while playing. Pin the
+                        # inferred capacity, not the live amount; never refill
+                        # or call any charge operation. Require a positive
+                        # initial witness, then allow a genuinely empty pool.
+                        for witness in (named,again[5]):
+                            if witness is None or len(witness[2])!=1:
+                                raise ValueError('Phase Shard charge witness missing')
+                            cur,ratio=witness[2][0]
+                            if cur>0 and 0<ratio<=1 and 0<cur/ratio<=1e9:
+                                maximum=cur/ratio
+                                if charge_max is None:charge_max=maximum
+                                elif not math.isclose(maximum,charge_max,rel_tol=.005):
+                                    raise ValueError('Phase Shard charge capacity changed')
+                            elif not (cur==ratio==0 and charge_max is not None):
+                                raise ValueError('positive Phase Shard charge witness required')
+                        pool_key=(*pool_key,charge_max)
             elif mode==FORGE_MODE:
                 from .skill_pulse import handle,direct_sample
                 # Only an independently witnessed actual main skill pool, never a
