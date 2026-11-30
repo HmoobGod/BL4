@@ -18,7 +18,34 @@ def token_text(value):
         raise ValueError('invalid decoded token')
     return value
 
-def snapshot_experience_tracks(ps, decode_id):
+def decode_single_experience_id(value):
+    """Decode an SDK-reflected, single-token FSName without raw reads.
+
+    Composite identifiers are deliberately refused: their canonical joining
+    convention and storage selection have not been established. Never stringify
+    an arbitrary wrapper or guess a name from a numeric token hash.
+    """
+    typ = value._type
+    if typ._path_name() != '/Script/CoreUObject.SName':
+        raise ValueError('unexpected FSName type')
+    prop(typ, 'TokenCount', 'ZIntProperty')
+    if type(value.TokenCount) is not int or value.TokenCount != 1:
+        raise ValueError('not a single-token experience identifier')
+    inline = prop(typ, 'InlineTokens', 'ZStructProperty')
+    external = prop(typ, 'ExternalTokens', 'ZArrayProperty').Inner
+    if (inline.Struct._path_name() != '/Script/CoreUObject.SToken'
+            or type(external).__name__ != 'ZStructProperty'
+            or identity(external.Struct) != identity(inline.Struct)
+            or len(value.ExternalTokens) != 0):
+        raise ValueError('unexpected FSName token storage')
+    token = value.InlineTokens
+    if identity(token._type) != identity(inline.Struct):
+        raise ValueError('unexpected inline token wrapper')
+    prop(token._type, 'Name', 'ZNameProperty')
+    return token_text(token.Name)
+
+
+def snapshot_experience_tracks(ps, decode_id=decode_single_experience_id):
     if ps.Class._path_name()!=PLAYER or 'Default__' in ps._path_name():
         raise ValueError('exact PlayerState required')
     d=prop(ps.Class,'ExperienceState','ZArrayProperty').Inner
@@ -86,6 +113,8 @@ def native_track_binding(context, decode_id, name):
     source event, and may use the result only synchronously on the game thread.
     No direct native memory access and no writes.
     """
+    if decode_id is None:
+        decode_id = decode_single_experience_id
     wanted = token_text(name).casefold()
 
     def sample():

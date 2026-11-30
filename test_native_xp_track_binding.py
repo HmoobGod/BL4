@@ -50,3 +50,21 @@ class NativeXPTrackBinding(unittest.TestCase):
                 self.arr[1]._get_address=lambda:0x6020
             return self.scope
         with self.assertRaises(ValueError):self.x.native_track_binding(context,lambda v:v.decoded,'Character')
+
+    def test_reflected_single_name_and_track_binding(self):
+        token_type=t('SToken','/Script/CoreUObject.SToken',p('Name','ZNameProperty'))
+        name_type=t('SName','/Script/CoreUObject.SName',p('TokenCount','ZIntProperty'),desc('InlineTokens',token_type),arraydesc('ExternalTokens',desc('inner',token_type)))
+        entry=self.inner.Struct
+        # Keep the actual reflected entry descriptor consistent with the wrapper.
+        old=entry._properties
+        entry._properties=lambda:[desc('ExperienceId',name_type) if x.Name=='ExperienceId' else x for x in old()]
+        for item,label in zip(self.arr,('Character','Specialization')):
+            item.ExperienceId=Node(_type=name_type,TokenCount=1,InlineTokens=Node(_type=token_type,Name=label),ExternalTokens=[])
+        self.assertEqual(self.x.native_track_binding(lambda:self.scope,None,'Character'),(0x1000,0x4000,5000))
+        self.assertEqual(self.x.snapshot_experience_tracks(self.ps)[1][0],'Specialization')
+        for field,invalid in [('TokenCount',2),('ExternalTokens',[self.arr[0].ExperienceId.InlineTokens])]:
+            value=self.arr[0].ExperienceId;original=getattr(value,field);setattr(value,field,invalid)
+            with self.assertRaises(ValueError):self.x.decode_single_experience_id(value)
+            setattr(value,field,original)
+        self.arr[0].ExperienceId.InlineTokens.Name=123
+        with self.assertRaises(ValueError):self.x.decode_single_experience_id(self.arr[0].ExperienceId)
