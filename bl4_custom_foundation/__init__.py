@@ -1603,10 +1603,10 @@ def begin_reward_session(selection):
 
 def make_native_resource_rate(mode,selection,*,persistent=False,luck_category=None):
     from .native_resource_rates import (NativeBinding, NativeRateTrial, SPECS as RATE_SPECS,
-                                        TARGETS, RESOURCE_MODES, SHIELD_MODES, SHIELD_PASSIVE_MODE, LUCK_MODE, WEAPON_MODE, RELOAD_MODE, FIRE_RATE_MODE, CONTAGION_MODE, FORGE_MODE, FORGE_RESOURCE, bind_health_readers, make_local_resolver, original_pool_identity)
+                                        TARGETS, RESOURCE_MODES, SHIELD_MODES, SHIELD_PASSIVE_MODE, LUCK_MODE, WEAPON_MODE, RELOAD_MODE, FIRE_RATE_MODE, CONTAGION_MODE, FORGE_MODE, FORGE_RESOURCE, NAMED_DIRECT_MODES, NAMED_COOLDOWN_TARGETS, SCOURGE_DURATION_MODE, SCOURGE_DURATION_RESOURCE, bind_health_readers, make_local_resolver, original_pool_identity)
     from .skill_pulse import SkillPulse, bind, SPECS as POOL_SPECS, ACTION_NAMES, bind_action_percent, bind_direct_cooldown
     if luck_category is not None and (mode!=LUCK_MODE or persistent):raise ValueError('additional luck is isolated manual only')
-    if mode not in TARGETS or mode in (WEAPON_MODE,RELOAD_MODE,FIRE_RATE_MODE,CONTAGION_MODE,FORGE_MODE) or health_fault() or health_active() or (not persistent and (_automation_leases or (_controller is not None and (_controller.records or _controller.fault)))):
+    if mode not in TARGETS or mode in {WEAPON_MODE,RELOAD_MODE,FIRE_RATE_MODE,CONTAGION_MODE,FORGE_MODE} | NAMED_DIRECT_MODES or health_fault() or health_active() or (not persistent and (_automation_leases or (_controller is not None and (_controller.records or _controller.fault)))):
         raise ValueError('restore active features before native resource-rate trial')
     sdk=sys.modules['unrealsdk'];u=sdk.unreal
     names=set(RATE_SPECS)|set(POOL_SPECS)|set(ACTION_NAMES)|{'GetResourcePoolValue','GetResourcePoolPercent','GetShield'}
@@ -1635,20 +1635,26 @@ def make_native_resource_rate(mode,selection,*,persistent=False,luck_category=No
         ref,api=bind(functions,loot_bound,read_only=True)
         adaptive=bind_action_percent(functions,loot_bound,mode,ref)
         direct=None
-        if mode=='cooldown':
+        if mode in ('cooldown','duration'):
             try:direct=bind_direct_cooldown(functions,loot_bound,read_only=True)
             except (ValueError,AttributeError,TypeError):pass
         skill=SkillPulse(context,u.WeakPointer,u.FGameDataHandle,u.WrappedInlineStruct,u.WrappedStruct,ref,api,
                          lambda:sdk.find_all('GbxSkill',exact=True),time.monotonic,threading.get_ident,report_live,mode,
                          adaptive_api=adaptive,read_only=True,direct_api=direct,soft_identifier=getattr(getattr(u,'ZSoftObjectProperty',None),'_get_identifier_from_array',None))
     actual_mode=mode
-    if mode=='cooldown' and direct is not None:
+    if mode in ('cooldown','duration') and direct is not None:
         # Resolve layout read-only before choosing the native definition.
         # No fallback after dispatch, and no broad shared selector on named layouts.
         _,_,_,resources,_,named=skill.resolve(initial=True,refresh=True)
-        if resources[0]._name.casefold()==FORGE_RESOURCE.casefold():
-            actual_mode=FORGE_MODE
-        elif named is not None:actual_mode=CONTAGION_MODE
+        primary=resources[0]._name.casefold()
+        if mode=='cooldown':
+            exact=[k for k,(_,r) in NAMED_COOLDOWN_TARGETS.items() if primary==r.casefold()]
+            if exact:actual_mode=exact[0]
+            elif primary==FORGE_RESOURCE.casefold():actual_mode=FORGE_MODE
+            elif named is not None:actual_mode=CONTAGION_MODE
+        elif primary==NAMED_COOLDOWN_TARGETS['scourge_cooldown'][1].casefold():
+            if resources[1]._name!=SCOURGE_DURATION_RESOURCE:raise ValueError('exact Scourge duration resource required')
+            actual_mode=SCOURGE_DURATION_MODE
     resolve=make_local_resolver(actual_mode,binding,context,u.FGameDataHandle,readers,skill,shield_getter)
     trial=NativeRateTrial(actual_mode,binding,resolve,u.WeakPointer,time.monotonic,threading.get_ident,report_live,permitted,lambda key:original_pool_identity(actual_mode,key),selection=selection,continuous=persistent)
     return trial

@@ -264,6 +264,10 @@ from test_contagion_rate import ContagionRateTests
 for name in ContagionRateTests.__dict__:
     if name.startswith('test_'):
         t=ContagionRateTests(name);unique[t.id()]=t
+from test_named_native_skill_rates import NamedNativeSkillRates
+for name in NamedNativeSkillRates.__dict__:
+    if name.startswith('test_'):
+        t=NamedNativeSkillRates(name);unique[t.id()]=t
 from test_forge_rate import ForgeRateTests
 for name in ForgeRateTests.__dict__:
     if name.startswith('test_'):

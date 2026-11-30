@@ -34,6 +34,19 @@ CONTAGION_MODE='contagion_cooldown'
 CONTAGION_RESOURCE='Resource_Corpohacker_ActionSkill_Contagion_Cooldown'
 CONTAGION_AUX='Resource_Corpohacker_ActionSkill_Contagion_ExecutableCooldown'
 CONTAGION_PEER='Att_Corpohacker_ActionSkill_Contagion_Executable_CooldownRate'
+
+# Exact decoded attribute6 main resource definitions. Only ordinary layouts
+# are admitted; do not mutate charge or auxiliary pools.
+NAMED_COOLDOWN_TARGETS={
+    'phaseavatar_cooldown': ('Att_DarkSiren_ActionSkill_PhaseAvatar_CooldownRate','Resource_DarkSiren_ActionSkill_PhaseAvatar_Cooldown'),
+    'phaseshard_cooldown': ('Att_DarkSiren_ActionSkill_PhaseShard_CooldownRate','Resource_DarkSiren_ActionSkill_PhaseShard_Cooldown'),
+    'scourge_cooldown': ('Att_Paladin_ActionSkill_Scourge_CooldownRate','Resource_Paladin_ActionSkill_Scourge_Cooldown'),
+    'warforge_cooldown': ('Att_Paladin_ActionSkill_Warforge_CooldownRate','Resource_Paladin_ActionSkill_Warforge_Cooldown'),
+}
+SCOURGE_DURATION_MODE='scourge_duration'
+SCOURGE_DURATION_RESOURCE='Resource_Paladin_ActionSkill_Scourge_Duration'
+NAMED_DIRECT_MODES=frozenset(NAMED_COOLDOWN_TARGETS) | {SCOURGE_DURATION_MODE}
+
 VAULT_RESOURCE='Vault_Power'
 VAULT_MODES=frozenset(('vaultregen','vaultdelay','vaultdepleted'))
 VAULT_TOOLTIP={'vaultregen':'vault_power_resource_on_idle_regen_tooltip','vaultdelay':'vault_power_resource_on_idle_regen_delay_tooltip'}
@@ -41,6 +54,8 @@ WEAPON_CONTEXT='/Script/GbxWeapon.WeaponAttributeContextResolver'
 WEAPON_FIRE='/Script/GbxWeapon.WeaponBehavior_Fire'
 # Name, native property, exact context, selector, modifier, bounded experiment.
 TARGETS={
+    **{mode:(name,'ActiveRegenerationRate',HEALTH_CONTEXT,resource,'ScaleMultiply',2.) for mode,(name,resource) in NAMED_COOLDOWN_TARGETS.items()},
+    SCOURGE_DURATION_MODE: ('Att_Paladin_ActionSkill_Scourge_DurationRate','ConsumptionRate',HEALTH_CONTEXT,SCOURGE_DURATION_RESOURCE,'ScaleMultiply',.5),
     'vaultregen': ('vault_power_resource_on_idle_regen','OnIdleRegenerationRate',HEALTH_CONTEXT,VAULT_RESOURCE,'ScaleMultiply',2.),
     'vaultdelay': ('vault_power_resource_on_idle_regen_delay','OnIdleRegenerationDelay',HEALTH_CONTEXT,VAULT_RESOURCE,'ScaleMultiply',.5),
     'vaultdepleted': ('vault_power_resource_on_depleted_idle_regen_delay','OnDepletedIdleRegenerationDelay',HEALTH_CONTEXT,VAULT_RESOURCE,'ScaleMultiply',.5),
@@ -108,7 +123,7 @@ def trial_amount(mode,selection=None):
         return selection if mode=='shield_idle_rate' else 1./selection
     if type(selection) not in (int,float) or not math.isfinite(selection) or not 1<=selection<=5 or (mode not in HEALTH_MODES and selection==1):
         raise ValueError('select 1–5x health increment or above 1x skill factor')
-    return .001*selection if mode in HEALTH_MODES else selection if mode in ('cooldown',CONTAGION_MODE,FORGE_MODE) else 1./selection
+    return .001*selection if mode in HEALTH_MODES else selection if mode in {'cooldown',CONTAGION_MODE,FORGE_MODE} | NAMED_COOLDOWN_TARGETS.keys() else 1./selection
 
 
 def close(a,b):
@@ -194,7 +209,7 @@ class NativeBinding:
             mask=c.usemodebitmask
             if type(mask) is not int or not 0<=mask<=0xffffffff:raise ValueError('invalid weapon use-mode mask')
             context_key=(identity(cls),mask)
-        elif mode in RESOURCE_MODES | {CONTAGION_MODE,FORGE_MODE}:
+        elif mode in RESOURCE_MODES | {CONTAGION_MODE,FORGE_MODE} | NAMED_DIRECT_MODES:
             resource_prop=prop(c._type,'ResourceDef','ZGameDataHandleProperty')
             resource=c.ResourceDef
             if resource._name!=selector or type(resource._type_handle) is not int or resource._type_handle<=0 or resource._type_handle!=resource_prop.TypeHandle:
@@ -633,6 +648,30 @@ def make_local_resolver(mode,binding,context,ht,health_readers=None,skill_reader
                     peer=numeric(binding.calls['GetValueOfAttribute'](CONTAGION_PEER,pawn,-123456.))
                     if not 0<peer<=1e4:raise ValueError('executable cooldown rate unavailable')
                     pool_key=(*pool_key,peer)
+            elif mode in NAMED_DIRECT_MODES:
+                from .skill_pulse import handle,direct_sample
+                idx=1 if mode==SCOURGE_DURATION_MODE else 0
+                expected=TARGETS[mode][3]
+                # Both actual resource handles must belong to the same unique
+                # ordinary action component. Never broaden to charge layouts.
+                if (named is not None or key[4][2] or skill_reader.direct_api is None
+                        or handle(resources[idx],ht)!=handle(d.Context.ResourceDef,ht)
+                        or resources[idx]._name!=expected
+                        or (idx==1 and resources[0]._name!=NAMED_COOLDOWN_TARGETS['scourge_cooldown'][1])):
+                    raise ValueError('exact ordinary named action-skill resource required')
+                if include_peer:
+                    # Witness both live pools with independent native readers;
+                    # maximum checks catch accidental MaxValue modification.
+                    for i,h in enumerate(resources):
+                        cur,ratio=direct_sample(skill_reader.direct_api,pawn,h,ht)
+                        component_cur=numeric(skill_reader.api[1](ref,h))
+                        if (abs(cur-component_cur)>maxes[i]*.005 or abs(cur/maxes[i]-ratio)>.005
+                                or abs(ratio-numeric(skill_reader.api[0](ref,h)))>.005):
+                            raise ValueError('named skill native and component pools disagree')
+                    again=skill_reader.resolve(initial=True,refresh=True,cleanup_only=cleanup_only and ok is False)
+                    if (again[1]!=key or tuple(identity(o) for o in again[0])!=tuple(identity(o) for o in objs)
+                            or tuple(handle(h,ht) for h in again[3])!=tuple(handle(h,ht) for h in resources)):
+                        raise ValueError('named skill layout changed during direct read')
             elif mode==FORGE_MODE:
                 from .skill_pulse import handle,direct_sample
                 # Only an independently witnessed actual main skill pool, never a
@@ -653,7 +692,7 @@ def make_local_resolver(mode,binding,context,ht,health_readers=None,skill_reader
                     if (again[1]!=key or tuple(identity(o) for o in again[0])!=tuple(identity(o) for o in objs)
                             or handle(again[3][0],ht)!=handle(resources[0],ht)):
                         raise ValueError('ForgeSkill layout changed during direct read')
-            elif named is not None or (mode=='cooldown' and resources[0]._name.casefold()==FORGE_RESOURCE.casefold()):
+            elif named is not None or (mode=='cooldown' and resources[0]._name.casefold() in {FORGE_RESOURCE.casefold(),*(r.casefold() for _,r in NAMED_COOLDOWN_TARGETS.values())}) or (mode=='duration' and resources[0]._name.casefold()==NAMED_COOLDOWN_TARGETS['scourge_cooldown'][1].casefold()):
                 raise ValueError('named layout requires an exact resource-rate definition')
         fresh=context()
         if fresh[3] is False and not cleanup_only:

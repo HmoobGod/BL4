@@ -259,7 +259,7 @@ class SkillPulse:
         self.clock,self.thread,self.report,self.mode=clock,thread,report,mode
         if type(read_only) is not bool:raise ValueError('invalid skill reader mode')
         self.read_only=read_only
-        if read_only and (len(api)!=3 or adaptive_api is None or continuous or follow or native_refill is not None or event_class is not None or (direct_api is not None and (mode!='cooldown' or len(direct_api)!=4 or direct_api[2] is not None))):
+        if read_only and (len(api)!=3 or adaptive_api is None or continuous or follow or native_refill is not None or event_class is not None or (direct_api is not None and (len(direct_api)!=4 or direct_api[2] is not None))):
             raise ValueError('read-only skill reader requires three getters, two cross-checks and no refill lane')
         self.continuous=continuous is True
         self.follow=self.continuous and follow is True
@@ -268,7 +268,7 @@ class SkillPulse:
         if adaptive_api is not None and (not (self.continuous or self.read_only) or len(adaptive_api)!=2): raise ValueError('adaptive mode requires continuous and two getters')
         if native_refill is not None and (adaptive_api is None or not callable(native_refill)):raise ValueError('native refill requires adaptive cross-checks')
         self.native_refill=native_refill
-        if direct_api is not None and ((mode!='cooldown' and read_only) or (native_refill is None and not read_only) or len(direct_api)!=4):
+        if direct_api is not None and ((native_refill is None and not read_only) or len(direct_api)!=4):
             raise ValueError('named primary resource requires dedicated adaptive skill mode')
         self.direct_api=direct_api;self.named_max=None
         if event_class is not None and (mode!='duration' or native_refill is None or self.follow):
