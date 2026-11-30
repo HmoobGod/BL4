@@ -28,6 +28,7 @@ INDEPENDENT_CURRENCY_KEY = 'independent_currency_event'
 DEDICATED_DROP_KEY = 'dedicated_drop_event'
 WORLD_DROP_KEY = 'world_drop_event'
 COMBINED_DROP_KEY = 'combined_drop_event'
+REWARD_SESSION_KEY = 'reward_session_bundle'
 ADDITIONAL_LUCK_KEY = 'additional_luck_category'
 CONTRACT_KEYS = {'contract_reward_xp':'Experience', 'contract_reward_eridium':'Eridium', 'mission_table_xp':'MissionExperience', 'mission_table_eridium':'MissionEridium'}
 FAILED_XP_KEY = 'progress_enemy_xp'
@@ -564,7 +565,9 @@ def draw():
         ui.text_wrapped('Automation armed (native outcomes unverified).')
     if _native_overtime_used:
         ui.text_wrapped('Native timed recovery test attempted: stay offline, do not travel, and exit game after the test.')
-    if health_active():
+    if health_active() and getattr(_health_pulse,'lanes',None):
+        ui.text_wrapped('Combined reward session active or restoring; up to 10 minutes. Actual payouts unverified. Restore All stops every lane.')
+    elif health_active():
         ui.text_wrapped('Native attribute trial active or restoring; wait for verified baseline before changing character, skill or session.' if hasattr(_health_pulse,'binding') and hasattr(_health_pulse,'phase') else ('Continuous vacuum active until stopped in this session. Completed relocations are not reversed.' if getattr(_health_pulse,'continuous',False) and hasattr(_health_pulse,'categories') else 'Session repair kit armed; maximum three witnessed requests. Completed native actions are not reversed.' if getattr(_health_pulse,'continuous',False) and hasattr(_health_pulse,'cycle') else 'Experimental action armed; maximum 30 seconds. Completed native actions are not reversed.'))
     ui.separator()
     for i, (_, name, _) in enumerate(CATEGORIES):
@@ -790,6 +793,11 @@ def draw():
                     ui.text_wrapped('Independent natural pickup calculation: exact cash and Eridium single stacks only; uses both existing selections. Actual payout and isolation unverified.')
                     if ui.button('Test independent cash and Eridium pickups (30 sec)'):
                         activate_feature(INDEPENDENT_CURRENCY_KEY,scales)
+                combined=(displayed_selection(_PREVIEW_BY_KEY['progress_enemy_xp']),*scales,max(1.,displayed_selection(_PREVIEW_BY_KEY['drops'])))
+                if sum((combined[0]>1.,max(scales)>1.,combined[3]>1.))>=2 and not health_fault() and not health_active() and auto_master.value is not True:
+                    ui.text_wrapped('Combined enemy XP, selected cash/Eridium and enemy drop probability; at least two lanes, original session only. Other gameplay controls off; actual payouts unverified.')
+                    if ui.button('Arm combined reward session (10 min)'):
+                        activate_feature(REWARD_SESSION_KEY,combined)
                 flag=NATIVE_AUTO_OPTIONS['native_rate_cash']
                 draw_feature_toggle(ui,flag)
                 ui.text(_automation_status.get('native_rate_cash','Waiting for eligible session') if feature_enabled(flag) else 'Off / restoring' if 'native_rate_cash' in _automation_leases else 'Off')
@@ -1546,8 +1554,7 @@ def begin_blackboard_reward(key, selection):
     else:_health_pulse.begin()
 
 
-def begin_contract_reward(kind, selection):
-    global _health_pulse
+def make_contract_reward(kind, selection):
     from .contract_rewards import ContractBinding, ContractRewardTrial, KillXPBinding, KillXPTrial, DifficultyXPBinding, DifficultyXPTrial, EnemyBaseXPBinding, EnemyBaseXPTrial, EridiumOverlapBinding, EridiumOverlapTrial, DifficultyEridiumBinding, DifficultyEridiumTrial, IndependentCurrencyTrial, MissionTableBinding, MissionTableTrial, DedicatedDropBinding, DedicatedDropTrial, WorldDropBinding, WorldDropTrial, CombinedDropBinding, CombinedDropTrial, WORLD_TABLE_TYPE, WORLD_GET, WORLD_READ, WORLD_MAKE, DEF, GETTERS
     if health_fault() or health_active() or _automation_leases or (_controller is not None and (_controller.records or _controller.fault)):
         raise ValueError('restore existing features before contract reward calculation trial')
@@ -1568,7 +1575,29 @@ def begin_contract_reward(kind, selection):
                 and _monitor_thread==threading.get_ident() and time.monotonic()-_monitor_seen<=2.
                 and hooks.has_hook(_MONITOR_PATH,hooks.Type.POST_UNCONDITIONAL,_MONITOR_ID) is True)
     args=(selection,binding,hooks,lambda:current_session(session),u.WeakPointer,time.monotonic,threading.get_ident,report_live,permitted)
-    _health_pulse=CombinedDropTrial(*args) if kind=='CombinedDrop' else WorldDropTrial(*args) if kind=='WorldDrop' else DedicatedDropTrial(*args) if kind=='DedicatedDrop' else KillXPTrial(*args) if kind=='KillXP' else DifficultyXPTrial(*args) if kind=='DifficultyXP' else EnemyBaseXPTrial(*args) if kind=='EnemyBaseXP' else DifficultyEridiumTrial(*args) if kind=='DifficultyEridium' else EridiumOverlapTrial(*args) if kind=='EridiumOverlap' else IndependentCurrencyTrial(*args) if kind=='IndependentCurrency' else MissionTableTrial(kind.removeprefix('Mission'),*args) if kind in ('MissionExperience','MissionEridium') else ContractRewardTrial(kind,*args)
+    return CombinedDropTrial(*args) if kind=='CombinedDrop' else WorldDropTrial(*args) if kind=='WorldDrop' else DedicatedDropTrial(*args) if kind=='DedicatedDrop' else KillXPTrial(*args) if kind=='KillXP' else DifficultyXPTrial(*args) if kind=='DifficultyXP' else EnemyBaseXPTrial(*args) if kind=='EnemyBaseXP' else DifficultyEridiumTrial(*args) if kind=='DifficultyEridium' else EridiumOverlapTrial(*args) if kind=='EridiumOverlap' else IndependentCurrencyTrial(*args) if kind=='IndependentCurrency' else MissionTableTrial(kind.removeprefix('Mission'),*args) if kind in ('MissionExperience','MissionEridium') else ContractRewardTrial(kind,*args)
+
+
+def begin_contract_reward(kind, selection):
+    global _health_pulse
+    _health_pulse=make_contract_reward(kind,selection)
+    _health_pulse.begin()
+
+
+def begin_reward_session(selection):
+    global _health_pulse
+    from .contract_rewards import RewardSessionBundle
+    if (type(selection) is not tuple or len(selection)!=4 or
+            any(type(v) not in (int,float) or not math.isfinite(v) or not 1<=v<=cap
+                for v,cap in zip(selection,(10.,10.,10.,5.),strict=True))):
+        raise ValueError('invalid combined reward session selections')
+    xp,cash,eridium,drop=selection
+    requests=[]
+    if xp>1.:requests.append(('KillXP',xp))
+    if max(cash,eridium)>1.:requests.append(('IndependentCurrency',(cash,eridium)))
+    if drop>1.:requests.append(('CombinedDrop',drop))
+    if len(requests)<2:raise ValueError('choose at least two reward session lanes')
+    _health_pulse=RewardSessionBundle([make_contract_reward(*r) for r in requests],report_live)
     _health_pulse.begin()
 
 
@@ -1937,7 +1966,7 @@ def activate_feature(key, selection):
             raise ValueError('fault latched; exit game')
         if health_active():
             raise ValueError('stop isolated health recovery first')
-        if key in REWARD_KEYS | CONTRACT_KEYS.keys() | {COMBINED_DROP_KEY,WORLD_DROP_KEY,DEDICATED_DROP_KEY,KILL_XP_EVENT_KEY,DIFFICULTY_XP_EVENT_KEY,ENEMY_BASE_XP_EVENT_KEY,ERIDIUM_OVERLAP_KEY,DIFFICULTY_ERIDIUM_KEY,INDEPENDENT_CURRENCY_KEY,ADDITIONAL_LUCK_KEY} | CATEGORY_DAMAGE_KEYS | {MELEE_TRIAL_KEY,GUN_TRIAL_KEY,RELOAD_TRIAL_KEY,FIRE_RATE_TRIAL_KEY,'native_rate_gear_luck','native_rate_health','native_rate_cooldown','native_rate_duration','native_rate_missing_health','native_rate_shield_idle_rate','native_rate_shield_idle_delay','health_pulse','health_overtime','health_regen_native','shield_regen_native','shield_pulse','skill_cooldown','skill_duration','repair_assist','repair_assist_continuous','reload_assist','reload_continuous','loot_vacuum','loot_vacuum_continuous'} and _controller is not None and _controller.records:
+        if key in REWARD_KEYS | CONTRACT_KEYS.keys() | {REWARD_SESSION_KEY,COMBINED_DROP_KEY,WORLD_DROP_KEY,DEDICATED_DROP_KEY,KILL_XP_EVENT_KEY,DIFFICULTY_XP_EVENT_KEY,ENEMY_BASE_XP_EVENT_KEY,ERIDIUM_OVERLAP_KEY,DIFFICULTY_ERIDIUM_KEY,INDEPENDENT_CURRENCY_KEY,ADDITIONAL_LUCK_KEY} | CATEGORY_DAMAGE_KEYS | {MELEE_TRIAL_KEY,GUN_TRIAL_KEY,RELOAD_TRIAL_KEY,FIRE_RATE_TRIAL_KEY,'native_rate_gear_luck','native_rate_health','native_rate_cooldown','native_rate_duration','native_rate_missing_health','native_rate_shield_idle_rate','native_rate_shield_idle_delay','health_pulse','health_overtime','health_regen_native','shield_regen_native','shield_pulse','skill_cooldown','skill_duration','repair_assist','repair_assist_continuous','reload_assist','reload_continuous','loot_vacuum','loot_vacuum_continuous'} and _controller is not None and _controller.records:
             raise ValueError('restore active modifiers before isolated health recovery')
         if not mod.is_enabled:
             raise ValueError('mod disabled')
@@ -1972,6 +2001,9 @@ def execute_activation(key, selection):
     # Called exclusively by monitor_tick after the explicit queued F8 action.
     if key == FAILED_XP_KEY:
         raise ValueError(FAILED_XP_REASON)
+    if key == REWARD_SESSION_KEY:
+        begin_reward_session(selection)
+        return
     if key == COMBINED_DROP_KEY:
         begin_contract_reward('CombinedDrop',selection)
         return

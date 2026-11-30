@@ -118,6 +118,8 @@ class ContractRewardTrial:
         self.installed = []
         self.defs = {}
         self.count = 0
+        self.duration = 30.
+        self.callback_ready = lambda:True
 
     def _scope(self):
         pc, pawn, world, ok = self.context()
@@ -156,7 +158,7 @@ class ContractRewardTrial:
             paths = tuple(self.binding.apis)
             if not paths or any(self.hooks.has_hook(p, self.hooks.Type.PRE, self.hook_id) is not False for p in paths):
                 raise ValueError('contract hook identity unavailable')
-            self.record = (tuple(self.weak(o) for o in objs), ids, self.thread(), self.clock()+30.)
+            self.record = (tuple(self.weak(o) for o in objs), ids, self.thread(), self.clock()+self.duration)
             # Track every attempted registration for cleanup, including an
             # exception after insertion; callbacks remain inert until all pass.
             for path in paths:
@@ -168,7 +170,7 @@ class ContractRewardTrial:
             if self._scope()[1] != ids or not self.permission() or not self._registered():
                 raise ValueError('contract hook admission changed')
             self.phase = 'active'
-            self.report('EXPERIMENT: '+self.label+' calculation hook active for 30 seconds; native award consumer unverified.')
+            self.report('EXPERIMENT: '+self.label+' calculation hook active for '+str(int(self.duration))+' seconds; native award consumer unverified.')
             return True
         except Exception as exc:
             self.report('HOLD: contract reward '+str(exc)[:120])
@@ -228,7 +230,7 @@ class ContractRewardTrial:
     def pre(self, path, obj, args, ret, func):
         # Non-target getters bypass immediately; no session scan for normal
         # unrelated attribute calls. No mutation of hook args.
-        if self.record is None or self.phase != 'active' or self.stop_requested or self.busy or self.fault or not self.gate():
+        if self.record is None or self.phase != 'active' or self.stop_requested or self.busy or self.fault or not self.callback_ready() or not self.gate():
             return None
         try:
             name = args.AttributeDef
@@ -393,7 +395,7 @@ class KillXPTrial(ContractRewardTrial):
         super()._cleanup()
 
     def event_pre(self,obj,args,ret,func):
-        if self.phase!='active' or self.stop_requested or self.fault: return None
+        if self.phase!='active' or self.stop_requested or self.fault or not self.callback_ready(): return None
         if self.event is not None:
             self.event=None; self.stop('nested kill award');return None
         try:
@@ -585,7 +587,7 @@ class EridiumOverlapTrial(KillXPTrial):
         return witness
 
     def event_pre(self,obj,args,ret,func):
-        if self.phase!='active' or self.stop_requested or self.fault:return None
+        if self.phase!='active' or self.stop_requested or self.fault or not self.callback_ready():return None
         if self.event is not None:
             self.event=None;self.stop('nested pickup overlap');return None
         try:
@@ -969,7 +971,7 @@ class DedicatedDropTrial(KillXPTrial):
         return h.bCurrentlyDead is True
 
     def event_pre(self,obj,args,ret,func):
-        if self.phase!='active' or self.stop_requested or self.fault:return None
+        if self.phase!='active' or self.stop_requested or self.fault or not self.callback_ready():return None
         if self.event is not None:
             self.event=None;self.stop('nested DropLoot');return None
         try:
@@ -1100,7 +1102,7 @@ class WorldDropTrial(DedicatedDropTrial):
 
     def pre(self,path,obj,args,ret,func):
         if (self.record is None or self.phase!='active' or self.stop_requested or self.busy
-                or self.fault or not self.gate() or ret is not self.hooks.Unset):return None
+                or self.fault or not self.callback_ready() or not self.gate() or ret is not self.hooks.Unset):return None
         try:
             if path!=WORLD_GET or func.func._path_name()!=path or (identity(func.func),identity(obj))!=self.binding.apis[path][:2]:return None
             handle,owner=args.ValueHandle,args.ContextSource
@@ -1176,3 +1178,81 @@ class CombinedDropTrial(WorldDropTrial):
             self.dedicated_count+=self.count-before
         else:return None
         return result
+
+
+class RewardSessionBundle:
+    """Explicit ten-minute lease over distinct existing reward event lanes.
+
+    No new calculation or award API: the existing handlers retain their own
+    source witnesses and exact argument/return checks. All lanes are admitted
+    before any callback can modify a value, and stop together on uncertainty.
+    """
+    def __init__(self, lanes, report):
+        self.lanes=tuple(lanes);self.report=report;self.phase='idle'
+        allowed=(KillXPTrial,IndependentCurrencyTrial,CombinedDropTrial)
+        if (not 2<=len(self.lanes)<=3 or any(type(l) not in allowed for l in self.lanes)
+                or len({type(l) for l in self.lanes})!=len(self.lanes)
+                or len({l.event_path for l in self.lanes})!=len(self.lanes)
+                or len({l.hook_id for l in self.lanes})!=len(self.lanes)
+                or any(l.hooks is not self.lanes[0].hooks or l.used for l in self.lanes)):
+            raise ValueError('incompatible reward session lanes')
+        names=[n for l in self.lanes for n in l.names]
+        if len(names)!=len(set(names)):raise ValueError('overlapping reward definitions')
+        for l in self.lanes:
+            original=l.permission
+            l.duration=600.
+            l.callback_ready=lambda l=l:self.ready(l)
+            l.permission=lambda l=l,original=original:original() and (self.phase=='admitting' or (self.ready(l) and all(p._registered() for p in self.lanes)))
+
+    @property
+    def record(self):
+        return next((l.record for l in self.lanes if l.record is not None),None)
+
+    @property
+    def fault(self):return any(l.fault for l in self.lanes)
+
+    def ready(self, lane):
+        return (self.phase=='active' and all(l.record is not None and l.phase=='active'
+                and not l.stop_requested and not l.fault and (l is lane or not l.busy)
+                for l in self.lanes))
+
+    def begin(self):
+        if self.phase!='idle':return False
+        self.phase='admitting'
+        try:
+            for l in self.lanes:
+                if not l.begin():raise ValueError('reward lane admission failed')
+            first=self.lanes[0].record
+            if any(l.record[1:3]!=first[1:3] or not l._registered() for l in self.lanes):
+                raise ValueError('reward lanes do not share original session/thread')
+            deadline=min(l.record[3] for l in self.lanes)
+            for l in self.lanes:
+                l._scope()
+                if not l.permission() or l.clock()>=deadline:raise ValueError('reward session admission changed')
+                l.record=(*l.record[:3],deadline)
+            self.phase='active'
+            self.report('EXPERIMENT: combined reward session active for up to 10 minutes; native payouts unverified.')
+            return True
+        except Exception:
+            self.stop('reward session admission failed');self.tick(False)
+            return False
+
+    def stop(self,reason):
+        if self.phase in ('done','fault'):return
+        self.phase='stopping'
+        for l in self.lanes:l.stop(reason)
+
+    def tick(self,permit=True):
+        if any(l.busy for l in self.lanes):return
+        if self.phase not in ('active','stopping'):return
+        if permit is not True or self.fault or any(l.stop_requested or l.record is None for l in self.lanes):
+            self.stop('reward session scope lost')
+        for l in self.lanes:
+            l.tick(permit and self.phase=='active')
+            if l.record is None or l.stop_requested or l.fault:self.stop('reward session lane stopped')
+        if self.phase=='stopping':
+            for l in self.lanes:l.tick(False)
+            if self.record is None:
+                self.phase='fault' if self.fault else 'done'
+                self.report(('FAULT: reward session hook cleanup uncertain; exit game.' if self.fault else
+                    'STOP: reward session removed; '+', '.join(l.label+': '+str(l.count) for l in self.lanes)+' scaled returns, not confirmed payouts.'))
