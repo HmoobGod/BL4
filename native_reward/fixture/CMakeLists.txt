@@ -12,6 +12,22 @@ if(WIN32)
   FetchContent_Declare(minhook GIT_REPOSITORY https://github.com/TsudaKageyu/minhook.git GIT_TAG c3fcafdc10146beb5919319d0683e44e3c30d537)
   FetchContent_MakeAvailable(minhook)
   target_link_libraries(reward_fixture PRIVATE minhook)
+  # Compile exactly the existing candidate gateway/decision with its Windows ABI.
+  find_program(BL4_CLANGXX NAMES clang++ REQUIRED)
+  find_program(BL4_CLANG NAMES clang REQUIRED)
+  set(xpdir "${CMAKE_CURRENT_SOURCE_DIR}/../xp_site")
+  set(xp_objects "${CMAKE_CURRENT_BINARY_DIR}/xp_decision.obj" "${CMAKE_CURRENT_BINARY_DIR}/xp_core.obj"
+                 "${CMAKE_CURRENT_BINARY_DIR}/xp_gateway.obj" "${CMAKE_CURRENT_BINARY_DIR}/xp_witness.obj")
+  add_custom_command(OUTPUT ${xp_objects}
+    COMMAND "${BL4_CLANGXX}" --target=x86_64-pc-windows-msvc -std=c++17 -O2 -Wall -Wextra -Werror -fno-exceptions -fno-rtti -fno-stack-protector -mgeneral-regs-only -c "${xpdir}/decision.cpp" -o "${CMAKE_CURRENT_BINARY_DIR}/xp_decision.obj"
+    COMMAND "${BL4_CLANGXX}" --target=x86_64-pc-windows-msvc -std=c++17 -O2 -Wall -Wextra -Werror -fno-exceptions -fno-rtti -fno-stack-protector -mgeneral-regs-only -c "${CMAKE_CURRENT_SOURCE_DIR}/../reward_core.cpp" -o "${CMAKE_CURRENT_BINARY_DIR}/xp_core.obj"
+    COMMAND "${BL4_CLANG}" --target=x86_64-pc-windows-msvc -c "${xpdir}/gateway.S" -o "${CMAKE_CURRENT_BINARY_DIR}/xp_gateway.obj"
+    COMMAND "${BL4_CLANG}" --target=x86_64-pc-windows-msvc -c "${xpdir}/windows_witness.S" -o "${CMAKE_CURRENT_BINARY_DIR}/xp_witness.obj"
+    DEPENDS "${xpdir}/decision.cpp" "${xpdir}/gateway.S" "${xpdir}/windows_witness.S" "${CMAKE_CURRENT_SOURCE_DIR}/../reward_core.cpp"
+    VERBATIM)
+  set_source_files_properties(${xp_objects} PROPERTIES GENERATED TRUE EXTERNAL_OBJECT TRUE)
+  add_executable(xp_gateway_witness "${xpdir}/windows_witness.cpp" ${xp_objects})
+  target_link_libraries(xp_gateway_witness PRIVATE minhook Threads::Threads)
   if(MSVC)
     target_compile_options(reward_fixture PRIVATE /W4 /WX)
   endif()
@@ -23,3 +39,7 @@ else()
 endif()
 enable_testing()
 add_test(NAME native_original_call_fixture COMMAND reward_fixture)
+
+if(WIN32)
+  add_test(NAME native_xp_gateway_witness COMMAND xp_gateway_witness)
+endif()

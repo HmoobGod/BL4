@@ -7,6 +7,7 @@
 .p2align 4
 bl4_xp_gateway:
     pushfq
+    cld  // Windows ABI requires DF clear at the C++ call boundary.
     pushq %rax
     pushq %rcx
     pushq %rdx
