@@ -6,7 +6,8 @@ lifetime; the actual in-game installer and unwind/award proof are outstanding.
 import ctypes as C
 from types import SimpleNamespace
 from .contract_rewards import KillXPTrial, kill_event_identity
-from .xp_telemetry import native_track_binding, token_text
+from .xp_telemetry import native_track_binding, token_text, snapshot_experience_tracks
+from .gameplay_fields import identity
 
 
 class NativeXPGate:
@@ -54,27 +55,10 @@ class NativeXPEntryGate(NativeXPGate):
                 and self._arm(self._epoch,owner,track,points,lane,factor,identifier)==1)
 
 
-class NativeKillXPTrial(KillXPTrial):
-    """Reuse original local/dead-enemy PRE/POST proof, not failed getters.
-
-    One explicit named track only. No inferred name or lane mapping. A native
-    owner mismatch passes the original delta through. Not an installer.
-    """
-    def __init__(self, scale, functions, hooks, context, weak, clock, thread,
-                 report, permission, gate, track_name, track_lane):
-        super().__init__(scale, SimpleNamespace(event_ids=kill_event_identity(functions)),
-                         hooks, context, weak, clock, thread, report, permission)
-        self.hook_id = 'bl4_custom_native_kill_xp_host'
-        self.label = 'native kill XP'
-        self.native_gate = gate
-        self.track_name = token_text(track_name)
-        if type(track_lane) is not int or track_lane not in (0,1):
-            raise ValueError('explicit XP lane required')
-        self.track_lane = track_lane
-        self.factor = round(self.selection*10)
-        if not 11 <= self.factor <= 100 or abs(self.selection*10-self.factor)>1e-6:
-            raise ValueError('XP factor must use tenths')
-        self._entering = False
+class XPEventOnlyTrial(KillXPTrial):
+    """Shared registration of the exact original event, without getter hooks."""
+    def _disarm(self):
+        pass
 
     def begin(self):
         if self.used or self.record is not None or self.fault:
@@ -87,7 +71,9 @@ class NativeKillXPTrial(KillXPTrial):
             kinds = (self.hooks.Type.POST_UNCONDITIONAL, self.hooks.Type.PRE)
             if any(self.hooks.has_hook(self.event_path,k,self.hook_id) is not False for k in kinds):
                 raise ValueError('native XP hook identity unavailable')
-            self.native_gate.disarm()
+            self._disarm()
+            if self.fault:
+                raise ValueError('XP event host disarm failed')
             self.record = (tuple(self.weak(o) for o in objs), ids, self.thread(), self.clock()+self.duration)
             for kind, callback in zip(kinds,(self.event_post,self.event_pre),strict=True):
                 self.event_hooks.append(kind)
@@ -97,12 +83,36 @@ class NativeKillXPTrial(KillXPTrial):
             if self._scope()[1] != ids or not self.permission():
                 raise ValueError('native XP scope changed')
             self.phase = 'active'
-            self.report('EXPERIMENT: native XP event gate registered; live gateway installation not established.')
+            self.report(self.start_message)
             return True
-        except Exception:
+        except Exception as exc:
+            self.report('HOLD: '+self.label+' '+str(exc)[:120])
             if self.record is not None:
                 self._cleanup()
             return False
+
+class NativeKillXPTrial(XPEventOnlyTrial):
+    """Reuse original local/dead-enemy PRE/POST proof, not failed getters.
+
+    One explicit named track only. No inferred name or lane mapping. A native
+    owner mismatch passes the original delta through. Not an installer.
+    """
+    def __init__(self, scale, functions, hooks, context, weak, clock, thread,
+                 report, permission, gate, track_name, track_lane):
+        super().__init__(scale, SimpleNamespace(event_ids=kill_event_identity(functions)),
+                         hooks, context, weak, clock, thread, report, permission)
+        self.hook_id = 'bl4_custom_native_kill_xp_host'
+        self.label = 'native kill XP'
+        self.start_message = 'EXPERIMENT: native XP event gate registered; live gateway installation not established.'
+        self.native_gate = gate
+        self.track_name = token_text(track_name)
+        if type(track_lane) is not int or track_lane not in (0,1):
+            raise ValueError('explicit XP lane required')
+        self.track_lane = track_lane
+        self.factor = round(self.selection*10)
+        if not 11 <= self.factor <= 100 or abs(self.selection*10-self.factor)>1e-6:
+            raise ValueError('XP factor must use tenths')
+        self._entering = False
 
     def event_pre(self,obj,args,ret,func):
         if self._entering:
@@ -151,3 +161,99 @@ class NativeKillXPTrial(KillXPTrial):
     def _cleanup(self):
         self._disarm()
         super()._cleanup()
+
+
+class KillXPObservation(XPEventOnlyTrial):
+    """One original award event, read-only. No DLL or award override.
+
+    Reports decoded names, original before/after values and whether the SDK
+    wrappers match the candidate native slot layout. No addresses or saves.
+    An observed delta is correlation, not native callsite/argument proof.
+    """
+    def __init__(self, functions, hooks, context, weak, clock, thread, report, permission):
+        super().__init__(2., SimpleNamespace(event_ids=kill_event_identity(functions)),
+                         hooks, context, weak, clock, thread, report, permission)
+        self.hook_id = 'bl4_custom_kill_xp_observation'
+        self.label = 'read-only kill XP observation'
+        self.start_message = 'XP OBSERVE: armed for one natural local kill event, 30 seconds; no reward modification.'
+        self.before = None
+        self.observed = False
+
+    def _sample(self):
+        (pc,pawn,world,ps), ids = self._scope()
+        rows = snapshot_experience_tracks(ps)
+        if self._scope()[1] != ids or not self.permission():
+            raise ValueError('XP observation scope changed')
+        return rows
+
+    def begin(self):
+        if self.used or self.record is not None or self.fault:
+            return False
+        try:
+            if not self.permission():
+                raise ValueError('XP observation permission unavailable')
+            rows = self._sample()
+            self.report('XP OBSERVE tracks: '+repr(rows))
+        except Exception as exc:
+            self.used = True
+            self.report('HOLD: XP observation initial snapshot '+str(exc)[:120])
+            return False
+        return super().begin()
+
+    def event_pre(self,obj,args,ret,func):
+        if self.before is not None:
+            self.stop('nested XP observation')
+            return None
+        super().event_pre(obj,args,ret,func)
+        if not self.gate() or self.stop_requested or self.fault:
+            return None
+        try:
+            self.before = self._sample()
+            layouts = []
+            for name,level,points,unlocked in self.before:
+                if unlocked:
+                    try:
+                        binding = native_track_binding(self.context,None,name,include_identifier=True)
+                        layouts.append((name,binding[0]==self.record[1][3] and binding[2]==points))
+                    except Exception:
+                        layouts.append((name,False))
+            if (not self.gate() or not self._registered() or not self.permission()
+                    or self.stop_requested or self._sample()!=self.before):
+                raise ValueError('XP observation preflight changed')
+            self.report('XP OBSERVE PRE: '+repr(self.before)+'; slot/inline layout matches '+repr(layouts))
+        except Exception as exc:
+            self.report('HOLD: XP observation pre '+str(exc)[:120])
+            self.stop('XP observation preflight failed')
+        return None
+
+    def event_post(self,obj,args,ret,func):
+        before = self.before
+        self.before = None
+        try:
+            if before is None or self.stop_requested or self.fault:
+                return None
+            if (not self.gate() or not self.permission() or not self._registered()
+                    or (identity(func.func),identity(obj))!=self.binding.event_ids
+                    or identity(args.ContextActor)!=self.event[1]
+                    or identity(args.OptionalKiller)!=self.record[1][0]):
+                raise ValueError('XP observation post identity changed')
+            after = self._sample()
+            if tuple((n,u) for n,_,_,u in before)!=tuple((n,u) for n,_,_,u in after):
+                raise ValueError('XP observation track set changed')
+            deltas=tuple((n,l-bl,p-bp) for (n,bl,bp,u),(_,l,p,_) in zip(before,after,strict=True) if u)
+            self.report('XP OBSERVE POST: '+repr(after)+'; deltas '+repr(deltas)+'; event correlation only, not native argument proof.')
+            self.observed = True
+        except Exception as exc:
+            self.report('HOLD: XP observation post '+str(exc)[:120])
+        finally:
+            super().event_post(obj,args,ret,func)
+            if before is not None:
+                self.stop('XP observation finished')
+        return None
+
+    def _cleanup(self):
+        active = self.record is not None
+        self.before = None
+        super()._cleanup()
+        if active:
+            self.report('XP OBSERVE END: '+('one callback pair captured' if self.observed else 'no eligible complete callback pair captured')+'; no reward modification.')

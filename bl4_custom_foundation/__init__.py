@@ -21,6 +21,7 @@ RELOAD_TRIAL_KEY = 'native_weapon_reload'
 FIRE_RATE_TRIAL_KEY = 'native_weapon_fire_rate'
 CHARGE_TRIAL_KEY = 'native_weapon_charge_speed'
 KILL_XP_EVENT_KEY = 'kill_xp_event'
+XP_OBSERVE_KEY = 'observe_kill_xp'
 DIFFICULTY_XP_EVENT_KEY = 'difficulty_xp_event'
 ENEMY_BASE_XP_EVENT_KEY = 'enemy_base_xp_event'
 ERIDIUM_OVERLAP_KEY = 'eridium_overlap_event'
@@ -849,6 +850,8 @@ def draw():
                 ui.text(_automation_status.get('native_rate_cash','Waiting for eligible session') if feature_enabled(flag) else 'Off / restoring' if 'native_rate_cash' in _automation_leases else 'Off')
                 ui.text_wrapped('Continuous pickup cash requires native formula agreement. Decoded Eridium pickup data also references the cash formula; currency isolation is unverified. Cash can coexist with actor gun or paired category damage after cash is active. Changing cash restores dependent damage first; toggle it off/on to rearm after cash settles. Actual awards unverified.')
             if key == FAILED_XP_KEY:
+                if not health_fault() and not health_active() and isolated_trial_button(ui, 'Observe one earned XP event (read-only)'):
+                    activate_feature(XP_OBSERVE_KEY,1.)
                 ui.text_wrapped('Previous XP attribute transaction disabled. New experimental kill-event calculation only; actual XP gain unverified.')
                 if displayed_selection(o)>1. and not health_fault() and not health_active() and isolated_trial_button(ui, 'Test native kill-event XP (30 sec)'):
                     activate_feature(KILL_XP_EVENT_KEY,displayed_selection(o))
@@ -1609,21 +1612,29 @@ def make_contract_reward(kind, selection):
     if health_fault() or health_active() or _automation_leases or (_controller is not None and (_controller.records or _controller.fault)):
         raise ValueError('restore existing features before contract reward calculation trial')
     sdk=sys.modules['unrealsdk'];u=sdk.unreal;hooks=sdk.hooks
-    defs=[d for d in sdk.find_all('ScriptStruct',exact=False) if d._path_name()==(WORLD_TABLE_TYPE if kind in ('WorldDrop','CombinedDrop') else DEF)]
-    if len(defs)!=1:raise ValueError('native reward definition struct unavailable')
-    fs=[f for f in sdk.find_all('Function',exact=False) if str(f.Name) in GETTERS or (kind in ('KillXP','DifficultyXP','EnemyBaseXP') and str(f.Name)=='AwardKillExperienceToParty') or (kind in ('DedicatedDrop','WorldDrop','CombinedDrop') and str(f.Name)=='DropLoot') or (kind in ('WorldDrop','CombinedDrop') and str(f.Name) in (WORLD_GET.rsplit(':',1)[1],WORLD_READ.rsplit(':',1)[1],WORLD_MAKE.rsplit(':',1)[1])) or (kind in ('EridiumOverlap','IndependentCurrency','DifficultyEridium') and str(f.Name)=='OnActorOverlap')]
-    if kind=='CombinedDrop':
-        attrs=[d for d in sdk.find_all('ScriptStruct',exact=False) if d._path_name()==DEF]
-        if len(attrs)!=1:raise ValueError('native attribute definition struct unavailable')
-        binding=CombinedDropBinding(DedicatedDropBinding(fs,u.FGbxDefPtr,attrs[0]),WorldDropBinding(fs,u.FGbxDefPtr,defs[0],u.WrappedStruct))
+    if kind=='ObserveXP':
+        from .native_xp_host import KillXPObservation
+        if selection!=1.:raise ValueError('read-only XP observation requires 1x')
+        fs=[f for f in sdk.find_all('Function',exact=False) if str(f.Name)=='AwardKillExperienceToParty']
         session=bound_session(sdk)
-    else: binding=WorldDropBinding(fs,u.FGbxDefPtr,defs[0],u.WrappedStruct) if kind=='WorldDrop' else DedicatedDropBinding(fs,u.FGbxDefPtr,defs[0]) if kind=='DedicatedDrop' else EnemyBaseXPBinding(fs,u.FGbxDefPtr,defs[0],u.FGameDataHandle) if kind=='EnemyBaseXP' else MissionTableBinding(fs,u.FGbxDefPtr,defs[0],u.FGameDataHandle) if kind in ('MissionExperience','MissionEridium') else ({'KillXP':KillXPBinding,'DifficultyXP':DifficultyXPBinding,'EridiumOverlap':EridiumOverlapBinding,'DifficultyEridium':DifficultyEridiumBinding,'IndependentCurrency':EridiumOverlapBinding}.get(kind,ContractBinding))(fs,u.FGbxDefPtr,defs[0]);session=bound_session(sdk)
+    else:
+        defs=[d for d in sdk.find_all('ScriptStruct',exact=False) if d._path_name()==(WORLD_TABLE_TYPE if kind in ('WorldDrop','CombinedDrop') else DEF)]
+        if len(defs)!=1:raise ValueError('native reward definition struct unavailable')
+        fs=[f for f in sdk.find_all('Function',exact=False) if str(f.Name) in GETTERS or (kind in ('KillXP','DifficultyXP','EnemyBaseXP') and str(f.Name)=='AwardKillExperienceToParty') or (kind in ('DedicatedDrop','WorldDrop','CombinedDrop') and str(f.Name)=='DropLoot') or (kind in ('WorldDrop','CombinedDrop') and str(f.Name) in (WORLD_GET.rsplit(':',1)[1],WORLD_READ.rsplit(':',1)[1],WORLD_MAKE.rsplit(':',1)[1])) or (kind in ('EridiumOverlap','IndependentCurrency','DifficultyEridium') and str(f.Name)=='OnActorOverlap')]
+        if kind=='CombinedDrop':
+            attrs=[d for d in sdk.find_all('ScriptStruct',exact=False) if d._path_name()==DEF]
+            if len(attrs)!=1:raise ValueError('native attribute definition struct unavailable')
+            binding=CombinedDropBinding(DedicatedDropBinding(fs,u.FGbxDefPtr,attrs[0]),WorldDropBinding(fs,u.FGbxDefPtr,defs[0],u.WrappedStruct))
+            session=bound_session(sdk)
+        else: binding=WorldDropBinding(fs,u.FGbxDefPtr,defs[0],u.WrappedStruct) if kind=='WorldDrop' else DedicatedDropBinding(fs,u.FGbxDefPtr,defs[0]) if kind=='DedicatedDrop' else EnemyBaseXPBinding(fs,u.FGbxDefPtr,defs[0],u.FGameDataHandle) if kind=='EnemyBaseXP' else MissionTableBinding(fs,u.FGbxDefPtr,defs[0],u.FGameDataHandle) if kind in ('MissionExperience','MissionEridium') else ({'KillXP':KillXPBinding,'DifficultyXP':DifficultyXPBinding,'EridiumOverlap':EridiumOverlapBinding,'DifficultyEridium':DifficultyEridiumBinding,'IndependentCurrency':EridiumOverlapBinding}.get(kind,ContractBinding))(fs,u.FGbxDefPtr,defs[0]);session=bound_session(sdk)
     def permitted():
         return (mod.is_enabled is True and _offline_confirmed and auto_master.value is not True and not _auto_owned
                 and not _automation_leases and not conflicting_mods() and _monitor_registered
                 and not (_controller is not None and (_controller.records or _controller.fault))
                 and _monitor_thread==threading.get_ident() and time.monotonic()-_monitor_seen<=2.
                 and hooks.has_hook(_MONITOR_PATH,hooks.Type.POST_UNCONDITIONAL,_MONITOR_ID) is True)
+    if kind=='ObserveXP':
+        return KillXPObservation(fs,hooks,lambda:current_session(session),u.WeakPointer,time.monotonic,threading.get_ident,report_live,permitted)
     args=(selection,binding,hooks,lambda:current_session(session),u.WeakPointer,time.monotonic,threading.get_ident,report_live,permitted)
     return CombinedDropTrial(*args) if kind=='CombinedDrop' else WorldDropTrial(*args) if kind=='WorldDrop' else DedicatedDropTrial(*args) if kind=='DedicatedDrop' else KillXPTrial(*args) if kind=='KillXP' else DifficultyXPTrial(*args) if kind=='DifficultyXP' else EnemyBaseXPTrial(*args) if kind=='EnemyBaseXP' else DifficultyEridiumTrial(*args) if kind=='DifficultyEridium' else EridiumOverlapTrial(*args) if kind=='EridiumOverlap' else IndependentCurrencyTrial(*args) if kind=='IndependentCurrency' else MissionTableTrial(kind.removeprefix('Mission'),*args) if kind in ('MissionExperience','MissionEridium') else ContractRewardTrial(kind,*args)
 
@@ -2038,7 +2049,7 @@ def activate_feature(key, selection):
             raise ValueError('fault latched; exit game')
         if health_active():
             raise ValueError('stop isolated health recovery first')
-        if key in REWARD_KEYS | CONTRACT_KEYS.keys() | {REWARD_SESSION_KEY,COMBINED_DROP_KEY,WORLD_DROP_KEY,DEDICATED_DROP_KEY,KILL_XP_EVENT_KEY,DIFFICULTY_XP_EVENT_KEY,ENEMY_BASE_XP_EVENT_KEY,ERIDIUM_OVERLAP_KEY,DIFFICULTY_ERIDIUM_KEY,INDEPENDENT_CURRENCY_KEY,ADDITIONAL_LUCK_KEY} | CATEGORY_DAMAGE_KEYS | {MELEE_TRIAL_KEY,GUN_TRIAL_KEY,RELOAD_TRIAL_KEY,FIRE_RATE_TRIAL_KEY,CHARGE_TRIAL_KEY,'native_rate_gear_luck','native_rate_health','native_rate_cooldown','native_rate_duration','native_rate_missing_health','native_rate_shield_idle_rate','native_rate_shield_idle_delay','health_pulse','health_overtime','health_regen_native','shield_regen_native','shield_pulse','skill_cooldown','skill_duration','repair_assist','repair_assist_continuous','reload_assist','reload_continuous','loot_vacuum','loot_vacuum_continuous'} and _controller is not None and _controller.records:
+        if key in REWARD_KEYS | CONTRACT_KEYS.keys() | {REWARD_SESSION_KEY,COMBINED_DROP_KEY,WORLD_DROP_KEY,DEDICATED_DROP_KEY,KILL_XP_EVENT_KEY,XP_OBSERVE_KEY,DIFFICULTY_XP_EVENT_KEY,ENEMY_BASE_XP_EVENT_KEY,ERIDIUM_OVERLAP_KEY,DIFFICULTY_ERIDIUM_KEY,INDEPENDENT_CURRENCY_KEY,ADDITIONAL_LUCK_KEY} | CATEGORY_DAMAGE_KEYS | {MELEE_TRIAL_KEY,GUN_TRIAL_KEY,RELOAD_TRIAL_KEY,FIRE_RATE_TRIAL_KEY,CHARGE_TRIAL_KEY,'native_rate_gear_luck','native_rate_health','native_rate_cooldown','native_rate_duration','native_rate_missing_health','native_rate_shield_idle_rate','native_rate_shield_idle_delay','health_pulse','health_overtime','health_regen_native','shield_regen_native','shield_pulse','skill_cooldown','skill_duration','repair_assist','repair_assist_continuous','reload_assist','reload_continuous','loot_vacuum','loot_vacuum_continuous'} and _controller is not None and _controller.records:
             raise ValueError('restore active modifiers before isolated health recovery')
         if not mod.is_enabled:
             raise ValueError('mod disabled')
@@ -2090,6 +2101,10 @@ def execute_activation(key, selection):
         return
     if key == DIFFICULTY_XP_EVENT_KEY:
         begin_contract_reward('DifficultyXP',selection)
+        return
+    if key == XP_OBSERVE_KEY:
+        if selection != 1.:raise ValueError('read-only XP observation requires 1x')
+        begin_contract_reward('ObserveXP',selection)
         return
     if key == KILL_XP_EVENT_KEY:
         begin_contract_reward('KillXP',selection)
