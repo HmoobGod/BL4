@@ -256,6 +256,7 @@ class ContractRewardTrial:
             return None
         self.busy = True
         called = False
+        original_valid = False
         try:
             self._scope()
             if self.binding.definition(name) != self.defs[name]:
@@ -268,8 +269,9 @@ class ContractRewardTrial:
             with self.hooks.prevent_hooking_direct_calls():
                 called = True
                 original = func(name, owner, default)
-            if type(original) is not typ:
-                raise ValueError('unexpected native getter result')
+                if type(original) is not typ:
+                    raise ValueError('unexpected native getter result')
+                original_valid = True
             # Even when permission changes mid-call return the already calculated
             # unmodified value rather than allowing a second native invocation.
             try:
@@ -283,17 +285,29 @@ class ContractRewardTrial:
                 self.stop('scope changed after getter')
                 return self.hooks.Block, original
             result = self.adjust(original, default, integer, func, name, owner)
+            if type(result) is not typ:
+                raise ValueError('unexpected adjusted getter result')
+            if not math.isfinite(result):
+                return self.hooks.Block, original
+            # Witness getters may run during adjustment. Check the same live
+            # scope again immediately before publishing any changed result.
             if result != original and math.isfinite(result):
+                self._scope()
+                if (self.stop_requested or self.fault or not self.permission()
+                        or self.clock() >= self.record[3] or not self._registered()
+                        or self.binding.definition(name) != self.defs[name] or not self.gate()):
+                    self.stop('scope changed during adjustment')
+                    return self.hooks.Block, original
                 self.count += 1
             return self.hooks.Block, result
         except Exception:
             if called:
-                # A failed getter/result conversion cannot manufacture a reward.
-                # Fall through to the normal engine getter, fault the trial and
-                # never replay the failed call ourselves. This is a read path.
                 self.fault = True
             self.stop('contract calculation rejected')
-            return None
+            # Once a typed native result exists, never permit a second engine
+            # evaluation merely because an adjustment or guard failed.
+            # If the original call itself failed, no valid result is available.
+            return (self.hooks.Block, original) if original_valid else None
         finally:
             self.busy = False
 

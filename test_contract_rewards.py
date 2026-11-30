@@ -136,6 +136,42 @@ class ContractRewardTests(unittest.TestCase):
     def test_invalid_selection(self):
         for v in (1.,0.,11.,True,float('nan')):
             with self.assertRaises(ValueError):self.lane(scale=v)
+    def test_adjust_exception_preserves_completed_native_return(self):
+        l=self.start();l.adjust=lambda *a:(_ for _ in ()).throw(RuntimeError('adjust failed'))
+        self.assertEqual(self.pre(l),(self.hooks.Block,125.));self.assertEqual(len(self.calls),1)
+        self.assertTrue(l.fault);l.tick();self.assertFalse(self.hooks.entries)
+    def test_permission_lost_inside_adjust_preserves_native(self):
+        l=self.start()
+        def adjust(*args):self.allowed=False;return 250.
+        l.adjust=adjust
+        self.assertEqual(self.pre(l),(self.hooks.Block,125.));self.assertEqual(len(self.calls),1)
+        self.assertEqual(l.count,0);l.tick();self.assertFalse(self.hooks.entries)
+    def test_adjust_wrong_type_preserves_completed_native_return(self):
+        l=self.start();l.adjust=lambda *a:250
+        self.assertEqual(self.pre(l),(self.hooks.Block,125.));self.assertEqual(len(self.calls),1)
+        self.assertTrue(l.fault);l.tick();self.assertFalse(self.hooks.entries)
+    def test_deadline_lost_inside_adjust_preserves_native(self):
+        l=self.start()
+        def adjust(*args):self.now=30.;return 250.
+        l.adjust=adjust
+        self.assertEqual(self.pre(l),(self.hooks.Block,125.));self.assertEqual(l.count,0)
+        l.tick();self.assertFalse(self.hooks.entries)
+    def test_nonfinite_adjustment_preserves_completed_native_return(self):
+        l=self.start();l.adjust=lambda *a:float('inf')
+        self.assertEqual(self.pre(l),(self.hooks.Block,125.));self.assertEqual(len(self.calls),1)
+        self.assertEqual(l.count,0)
+    def test_hook_bypass_exit_failure_preserves_completed_native_return(self):
+        l=self.start()
+        @contextlib.contextmanager
+        def bypass():
+            self.hooks.bypassing=True
+            try:yield
+            finally:
+                self.hooks.bypassing=False
+                raise RuntimeError('hook bypass cleanup failed')
+        self.hooks.prevent_hooking_direct_calls=bypass
+        self.assertEqual(self.pre(l),(self.hooks.Block,125.));self.assertEqual(len(self.calls),1)
+        self.assertTrue(l.fault);l.tick();self.assertFalse(self.hooks.entries)
     def test_getter_exception_fault_no_custom_reward(self):
         l=self.start();self.on_call=lambda:(_ for _ in ()).throw(RuntimeError('read failed'));self.assertIsNone(self.pre(l));self.assertTrue(l.fault);self.assertEqual(len(self.calls),1);l.tick();self.assertFalse(self.hooks.entries)
 
