@@ -2,6 +2,7 @@
 Historical GbxWeapon declarations support firerate/ReloadTime; actual game
 consumption and reflection remain unverified. Identity tokens are not dereferenced.
 """
+from enum import IntFlag
 import math
 import re
 
@@ -14,6 +15,18 @@ STATUS_CLASS = '/Script/OakGame.WeaponBehavior_OakStatusEffectModifier'
 STATUS_BASE = '/Script/GbxWeapon.WeaponBehavior_StatusEffectModifier'
 WEAPON_KEYS = FIRE_KEYS | frozenset(('reload', STATUS_KEY)) | AMMO_KEYS
 STATES = frozenset(('Active', 'Using', 'Firing', 'Reloading'))
+
+
+def weapon_state_name(value):
+    """Read SDK IntFlag member names, not Python-version-dependent str().
+
+    Exact legacy text values remain compatible; unknown numbers, unnamed or
+    composite flag values do not become recognized weapon states.
+    """
+    if isinstance(value, IntFlag):
+        name = value.name
+        return name if type(name) is str and name in type(value).__members__ else None
+    return value if type(value) is str else None
 
 
 def token(obj):
@@ -109,7 +122,7 @@ def active_weapon(pawn):
     if any(slot.PendingWeapon is not None or slot.ClientPredictedPendingWeapon is not None for slot in entries):
         raise ValueError('weapon transition pending')
     found = weapons_from_entries(entries)
-    candidates = [w for w in found.values() if str(w.CurrentState) in STATES]
+    candidates = [w for w in found.values() if weapon_state_name(w.CurrentState) in STATES]
     if len(candidates) != 1:
         raise ValueError('unique active weapon unavailable')
     w = candidates[0]
@@ -238,7 +251,7 @@ def status_weapon_witness(w, index):
 
 def capture(pawn, key, weak):
     w = active_weapon(pawn)
-    if str(w.CurrentState) != 'Active':
+    if weapon_state_name(w.CurrentState) != 'Active':
         raise ValueError('activate with weapon idle')
     index = mode(w)
     b = matching_behavior(w, key, index)
@@ -326,7 +339,7 @@ def observe_fire_group(pawn, scopes):
 
 def validate_targets(scope, targets):
     w = scope['weapon']()
-    if w is None or str(w.CurrentState) != 'Active':
+    if w is None or weapon_state_name(w.CurrentState) != 'Active':
         raise ValueError('update with weapon idle')
     if scope['key'] in AMMO_KEYS:
         validate_ammo(scope)
@@ -372,7 +385,7 @@ def reload_watch(pawn, scope, field_tokens):
         raise ValueError('weapon transition pending')
     found = weapons_from_entries(entries)
     owned_weapon(w, pawn, observed_slots=found)
-    candidates = [wid for wid, obj in found.items() if str(obj.CurrentState) in STATES]
+    candidates = [wid for wid, obj in found.items() if weapon_state_name(obj.CurrentState) in STATES]
     if candidates != [scope['weapon_id']] or mode(w) != scope['mode']:
         raise ValueError('active weapon or mode changed')
     current = matching_behavior_entries(w, 'reload', scope['mode'], w.behaviors)

@@ -2,7 +2,7 @@
 from collections import deque
 from .gameplay_fields import identity
 from .health_pulse import enum_name
-from .weapon_rates import active_weapon, mode, matching_behavior, nested, prop, live, slot_entries, weapons_from_entries, owned_weapon, STATES
+from .weapon_rates import active_weapon, mode, matching_behavior, nested, prop, live, slot_entries, weapons_from_entries, owned_weapon, STATES, weapon_state_name
 
 PATH = '/Script/GbxWeapon.WeaponStatics:'
 REQUEST = '/Script/GbxWeapon.Weapon:ServerStartReloading'
@@ -33,6 +33,13 @@ def event_functions(sdk):
 
 
 REQUEST_SIG = (('UseModeIndex','ZByteProperty'),('Flags_0','ZByteProperty'))
+REQUEST_SIGS = (REQUEST_SIG, (REQUEST_SIG[0], ('Flags','ZByteProperty')))
+
+def request_signature(fn):
+    props=tuple(fn._properties())
+    return (fn._path_name()==REQUEST and fn.Outer._path_name()==REQUEST.rsplit(':',1)[0]
+            and fn.NumParams==2 and tuple((str(p.Name),type(p).__name__) for p in props) in REQUEST_SIGS
+            and all(p.ArrayDim==1 for p in props))
 
 
 def bind(functions, existing):
@@ -49,8 +56,8 @@ def bind(functions, existing):
     matches = [f for f in functions if f._path_name() == REQUEST]
     if len(matches) != 1:
         raise ValueError('reload request missing or ambiguous')
-    f = matches[0]; ps = tuple(f._properties())
-    if f.Outer._path_name() != REQUEST.rsplit(':',1)[0] or f.NumParams != 2 or tuple((str(p.Name),type(p).__name__) for p in ps) != REQUEST_SIG or any(p.ArrayDim != 1 for p in ps):
+    f = matches[0]
+    if not request_signature(f):
         raise ValueError('reload request signature mismatch')
     return tuple(out), f
 
@@ -196,7 +203,7 @@ class ReloadAssist:
         bound=w.ServerStartReloading
         if identity(bound.func)!=identity(self.fn) or bound.func._path_name()!=REQUEST:
             raise ValueError('bound reload function mismatch')
-        native_state=str(w.CurrentState)
+        native_state=weapon_state_name(w.CurrentState)
         if loaded!=synced:
             # Only an already admitted, unchanged ordinary gun can wait for
             # replication. New scope, bad counts and unknown states still stop.
@@ -219,7 +226,7 @@ class ReloadAssist:
         entries=slot_entries(pawn)
         if any(s.PendingWeapon is not None or s.ClientPredictedPendingWeapon is not None for s in entries):
             return True
-        states=tuple(str(w.CurrentState) for w in weapons_from_entries(entries).values())
+        states=tuple(weapon_state_name(w.CurrentState) for w in weapons_from_entries(entries).values())
         if any(state in STATES for state in states):return False
         if any(state not in TRANSITION_STATES for state in states):raise ValueError('unknown weapon state during wait')
         return True
@@ -430,7 +437,7 @@ class ReloadAssist:
                 final_objects=(*last[:3],w,reload,pool,fire)
                 if ((tuple(identity(o) for o in final_objects),index)!=key
                         or any(r() is None or identity(r())!=i for r,i in zip(refs,key[0],strict=True))
-                        or enum_name(pawn.HealthCondition)!='Healthy' or str(w.CurrentState)!='Active'
+                        or enum_name(pawn.HealthCondition)!='Healthy' or weapon_state_name(w.CurrentState)!='Active'
                         or count(pool.LoadedAmmo)!=0 or count(pool.ServerSyncedLoadedAmmo)!=0
                         or count(nested(pool,'MaxLoadedAmmo','GbxAttributeInteger').Value)!=maximum
                         or min(count(pool.StoredAmmo),count(pool.SpareAmmo))<=0
