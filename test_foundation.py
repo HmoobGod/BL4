@@ -158,7 +158,10 @@ class Test(unittest.TestCase):
             self.gui.imgui.clicks={label+(' *' if i==self.m._category else '')+'##cat'+str(i)}
             self.gui.imgui.labels=[]; self.m.draw(); self.assertEqual(self.m._category,i)
             for o in options:
-                if o.identifier not in ('auto_reload','auto_loot'): self.assertIn(o.display_name+'##'+o.identifier,self.gui.imgui.labels)
+                if o.identifier=='auto_ammo':
+                    flag=self.m.AMMO_AUTO;self.assertIn(flag.display_name+'##'+flag.identifier,self.gui.imgui.labels)
+                    self.assertNotIn(o.display_name+'##'+o.identifier,self.gui.imgui.labels)
+                elif o.identifier not in ('auto_reload','auto_loot'): self.assertIn(o.display_name+'##'+o.identifier,self.gui.imgui.labels)
     def test_reset(self):
         self.m.apply({'damage':4,'settings_test':True}); self.m.reset()
         self.assertEqual(self.m.ALL[0].value,1); self.assertFalse(self.m.probe.value)

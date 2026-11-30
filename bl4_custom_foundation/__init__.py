@@ -92,7 +92,7 @@ CATEGORIES = [
 ]
 PREVIEW = [o for _, _, items in CATEGORIES for o in items if o is not probe]
 _PREVIEW_BY_KEY = {o.identifier: o for o in PREVIEW}
-_COMPACT_OPTIONS = tuple(tuple(o for o in items if o is probe or o.identifier in ('drops','overall_loot_luck','progress_money','progress_mission_xp','progress_eridium','progress_enemy_xp') or (o.identifier in FEATURES and o.identifier not in DAMAGE_HOLD)) for _, _, items in CATEGORIES)
+_COMPACT_OPTIONS = tuple(tuple(o for o in items if o is probe or o.identifier in ('auto_ammo','drops','overall_loot_luck','progress_money','progress_mission_xp','progress_eridium','progress_enemy_xp') or (o.identifier in FEATURES and o.identifier not in DAMAGE_HOLD)) for _, _, items in CATEGORIES)
 # Explicit opt-in, separate from legacy saved preview values. Defaults stay vanilla.
 auto_master = BoolOption('persistent_master', False, display_name='Internal activation gate (legacy settings)')
 auto_consent = BoolOption('persistent_offline', False, display_name='I use Offline Local Only; tuning mods disabled')
@@ -104,6 +104,8 @@ AUTO_OPTIONS = {k: BoolOption('persistent_' + k, False, display_name='Enable ' +
                 for k in FEATURES if k not in DAMAGE_HOLD and k not in MANUAL_ONLY}
 AUTOMATION_OPTIONS = {k: BoolOption('persistent_automation_'+k, False, display_name='Enable '+label)
                       for k,label in (('vacuum','continuous Loot Vacuum'),('gear_pickup','calibrated automatic equipment pickup (experimental)'),('reload','session automatic reload'),('health','continuous flesh recovery assist'),('shield','continuous shield recharge assist'),('skill_cooldown','continuous action skill cooldown assist'),('skill_duration','continuous action skill duration assist'),('double_jump','second-jump upward velocity (experimental)'),('repair','automatic repair kit (experimental)'))}
+# Separate saved opt-in: old preview-only auto_ammo must never arm on upgrade.
+AMMO_AUTO = BoolOption('persistent_automatic_ammo_pickup', False, display_name='Automatic ammo pickup (experimental)')
 DOUBLE_JUMP_RATE = SliderOption('double_jump_velocity_scale', 1., .5, 2., step=.1, is_integer=False, display_name='Double-jump upward velocity multiplier (experimental)')
 RELOAD_EVENT = BoolOption('persistent_reload_event_window',False,display_name='Experimental reload request timing (instead of persistent weapon values)')
 _reload_event = None
@@ -114,7 +116,7 @@ SHIELD_POOL_BACKEND = BoolOption('native_shield_pool_backend',False,display_name
 SHIELD_POOL_KEYS = {'shield_idle_rate':'shield_regen_rate','shield_idle_delay':'shield_regen_delay'}
 GUN_ACTOR_BACKEND = BoolOption('native_actor_gun_backend',False,display_name='Use native actor gun formulas instead of equipped gun fields (experimental)')
 NATIVE_BACKEND_KEYS = {**SHIELD_POOL_KEYS, 'gun_actor':'damage'}
-AUTO_SETTINGS = [auto_master, auto_consent, RELOAD_EVENT, SHIELD_POOL_BACKEND, GUN_ACTOR_BACKEND, *AUTO_OPTIONS.values(), *AUTOMATION_OPTIONS.values(), DOUBLE_JUMP_RATE]
+AUTO_SETTINGS = [auto_master, auto_consent, RELOAD_EVENT, SHIELD_POOL_BACKEND, GUN_ACTOR_BACKEND, *AUTO_OPTIONS.values(), *AUTOMATION_OPTIONS.values(), AMMO_AUTO, DOUBLE_JUMP_RATE]
 # Independent persistent lanes. Isolated manual experiments remain unchanged.
 _automation_leases = {}
 _automation_attempted = set()
@@ -406,7 +408,34 @@ def feature_enabled(option):
 
 
 def feature_flags():
-    return (*AUTO_OPTIONS.values(), *AUTOMATION_OPTIONS.values(), *(o for k,o in NATIVE_AUTO_OPTIONS.items() if k.removeprefix('native_rate_') not in NATIVE_BACKEND_KEYS))
+    return (*AUTO_OPTIONS.values(), *AUTOMATION_OPTIONS.values(), AMMO_AUTO, *(o for k,o in NATIVE_AUTO_OPTIONS.items() if k.removeprefix('native_rate_') not in NATIVE_BACKEND_KEYS))
+
+
+def vacuum_requested():
+    return AUTOMATION_OPTIONS['vacuum'].value is True or AMMO_AUTO.value is True
+
+
+def vacuum_configuration():
+    general = AUTOMATION_OPTIONS['vacuum'].value is True
+    categories = {k for k,o in VACUUM_PREFS.items() if general and o.value is True}
+    strict_ammo = AMMO_AUTO.value is True
+    if AMMO_AUTO.value is True: categories.add('ammo')
+    return tuple(k for k in VACUUM_PREFS if k in categories), strict_ammo
+
+
+def reconcile_vacuum_toggle(value):
+    # Keep one scan/attempt ledger when both controls are enabled. A change
+    # during native dispatch stops the lease rather than using stale policy.
+    lease = _automation_leases.get('vacuum')
+    if lease is not None and vacuum_requested() and auto_master.value is True:
+        categories, strict = vacuum_configuration()
+        if callable(getattr(lease,'set_ammo_policy',None)) and lease.set_ammo_policy(strict):
+            if lease.update_preferences(categories, normalize(VACUUM_RADIUS_PREF,VACUUM_RADIUS_PREF.value), high_gear_only=VACUUM_HIGH_PREF.value is True):
+                return
+    stop_automation_lane('vacuum','pickup preference changed')
+    if value is True and not automation_fault() and 'vacuum' not in _automation_leases:
+        _automation_attempted.discard('vacuum')
+        _automation_status['vacuum']='Waiting for eligible session'
 
 
 def set_feature_enabled(option, value):
@@ -450,9 +479,11 @@ def set_feature_enabled(option, value):
     if option is AUTO_OPTIONS['walk_speed'] or gate != was_on:
         _auto_ground = None
         _ground_retry_at = 0.0
+    if option is AMMO_AUTO or (option is AUTOMATION_OPTIONS['vacuum'] and AMMO_AUTO.value is True):
+        reconcile_vacuum_toggle(value)
     lanes = {**AUTOMATION_OPTIONS, **NATIVE_AUTO_OPTIONS}
     for kind, flag in lanes.items():
-        if flag is option:
+        if flag is option and not (kind=='vacuum' and AMMO_AUTO.value is True):
             stop_automation_lane(kind, 'gameplay toggle changed')
             if value and not automation_fault() and kind not in _automation_leases:
                 _automation_attempted.discard(kind)
@@ -740,6 +771,11 @@ def draw():
         ui.text('Current hotkey: ' + str(open_key.key or 'Unbound'))
     options = focused_options(ui, _category, compact, [o for o in options if o.identifier not in ('auto_reload','auto_loot')])
     for o in options:
+        if o.identifier == 'auto_ammo':
+            draw_feature_toggle(ui,AMMO_AUTO)
+            ui.text(_automation_status.get('vacuum','Waiting') if feature_enabled(AMMO_AUTO) else 'Off')
+            ui.text_wrapped('Collect existing nearby ammo only when the exact reserve is below maximum. Uses the saved Loot Vacuum radius and shared pickup scan. Native contact pickup unverified.')
+            continue
         value = displayed_selection(o)
         label = o.display_name + '##' + o.identifier
         if (o.identifier not in FEATURES or o.identifier in DAMAGE_HOLD) and o is not probe and o.identifier not in REWARD_KEYS and o.identifier not in ('overall_loot_luck','progress_mission_xp'):
@@ -2127,8 +2163,10 @@ def set_auto_setting(option, value):
             report_live('HOLD: gameplay off in memory; saved settings may still be on, check before restart')
         report_live('HOLD: ' + str(exc)[:120])
         return
+    if option is AMMO_AUTO or (option is AUTOMATION_OPTIONS['vacuum'] and AMMO_AUTO.value is True):
+        reconcile_vacuum_toggle(value)
     lane_options={**AUTOMATION_OPTIONS,**NATIVE_AUTO_OPTIONS}
-    if option in lane_options.values():
+    if option in lane_options.values() and not (option is AUTOMATION_OPTIONS['vacuum'] and AMMO_AUTO.value is True):
         kind = next(k for k,o in lane_options.items() if o is option)
         stop_automation_lane(kind, 'automation preference changed')
         if value is True and not automation_fault() and kind not in _automation_leases:
@@ -2443,7 +2481,7 @@ def auto_tick():
         _auto_owned = False
         _auto_status = ('Waiting for slider edit to save' if _auto_edits else
                         'Waiting: choose player OR weapon ammo regeneration' if ammo_selection_conflict(raw_auto_desired(AMMO_GROUP)) else
-                        'Ready; automation preferences managed separately' if any(o.value is True for o in AUTOMATION_OPTIONS.values()) else 'Ready; enable a feature and select a non-1x value')
+                        'Ready; automation preferences managed separately' if AMMO_AUTO.value is True or any(o.value is True for o in AUTOMATION_OPTIONS.values()) else 'Ready; enable a feature and select a non-1x value')
         return
     try:
         if not _auto_owned:
@@ -3243,9 +3281,9 @@ def make_automation_lane(kind, session):
         )
     if kind == 'vacuum':
         from .loot_vacuum import Vacuum, lazy_ammo_reader, flesh_need_reader
-        categories = tuple(k for k,o in VACUUM_PREFS.items() if o.value is True)
+        categories, strict_ammo = vacuum_configuration()
         radius = normalize(VACUUM_RADIUS_PREF,VACUUM_RADIUS_PREF.value)
-        return Vacuum(context,sdk.unreal.WeakPointer,sdk.find_all,sdk.make_struct,time.monotonic,threading.get_ident,report_live,categories,radius,continuous=True,high_gear_only=VACUUM_HIGH_PREF.value is True,ammo_reader=lazy_ammo_reader(sdk,loot_bound),health_reader=flesh_need_reader(sdk),gear_move_allowed=vacuum_gear_move_allowed)
+        return Vacuum(context,sdk.unreal.WeakPointer,sdk.find_all,sdk.make_struct,time.monotonic,threading.get_ident,report_live,categories,radius,continuous=True,high_gear_only=VACUUM_HIGH_PREF.value is True,ammo_reader=lazy_ammo_reader(sdk,loot_bound),health_reader=flesh_need_reader(sdk),gear_move_allowed=vacuum_gear_move_allowed,strict_ammo=strict_ammo)
     if kind in ('health','shield'):
         from .health_pulse import Pulse, bind, SPECS
         functions = [f for f in sdk.find_all('Function',exact=False) if str(f.Name) in SPECS]
@@ -3285,7 +3323,7 @@ def automation_tick():
     if _automation_busy:
         return
     lane_options={**AUTOMATION_OPTIONS,**NATIVE_AUTO_OPTIONS}
-    if not _automation_leases and (time.monotonic() < _automation_next or not any(o.value is True and k not in _automation_attempted for k,o in lane_options.items())):
+    if not _automation_leases and (time.monotonic() < _automation_next or not any((vacuum_requested() if k=='vacuum' else o.value is True) and k not in _automation_attempted for k,o in lane_options.items())):
         return
     _automation_busy = True
     try:
@@ -3368,7 +3406,7 @@ def automation_tick():
                 continue
             if kind.removeprefix('native_rate_') in SHIELD_POOL_KEYS and SHIELD_POOL_BACKEND.value is not True:
                 continue  # original native cleanup was handled above
-            if lane_options[kind].value is not True:
+            if not (vacuum_requested() if kind=='vacuum' else lane_options[kind].value is True):
                 stop_automation_lane(kind,'disabled')
                 continue
             # A stopped lane cannot dispatch until explicitly rearmed. A lane
@@ -3397,7 +3435,10 @@ def automation_tick():
             lease = _automation_leases.get(kind)
             if lease is not None:
                 if kind == 'vacuum' and callable(getattr(lease,'update_preferences',None)):
-                    args=(tuple(k for k,o in VACUUM_PREFS.items() if o.value is True), normalize(VACUUM_RADIUS_PREF,VACUUM_RADIUS_PREF.value))
+                    categories,strict_ammo=vacuum_configuration()
+                    if callable(getattr(lease,'set_ammo_policy',None)) and not lease.set_ammo_policy(strict_ammo):
+                        stop_automation_lane(kind,'pickup policy update refused');continue
+                    args=(categories, normalize(VACUUM_RADIUS_PREF,VACUUM_RADIUS_PREF.value))
                     if hasattr(lease,'high_gear_only'):lease.update_preferences(*args,high_gear_only=VACUUM_HIGH_PREF.value is True)
                     else:lease.update_preferences(*args)
                 if kind == 'gear_pickup' and callable(getattr(lease,'update_preferences',None)):

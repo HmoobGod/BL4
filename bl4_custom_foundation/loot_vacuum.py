@@ -356,11 +356,13 @@ class Airborne(ValueError):
 
 class Vacuum:
     """One lease, one attempt per object, no retry or automatic gear collection."""
-    def __init__(self,context,weak,find,make,clock,thread,report,categories,radius,continuous=False,high_gear_only=False,ammo_reader=None,health_reader=None,gear_move_allowed=None):
+    def __init__(self,context,weak,find,make,clock,thread,report,categories,radius,continuous=False,high_gear_only=False,ammo_reader=None,health_reader=None,gear_move_allowed=None,strict_ammo=False):
         self.context,self.weak,self.find,self.make=context,weak,find,make
         self.clock,self.thread,self.report=clock,thread,report
         self.categories=frozenset(categories);self.radius=radius;self.continuous=continuous
         if type(high_gear_only) is not bool:raise ValueError('invalid rarity filter')
+        if type(strict_ammo) is not bool:raise ValueError('invalid ammo policy')
+        self.strict_ammo=strict_ammo
         self.high_gear_only=high_gear_only;self.ammo_reader=ammo_reader;self.health_reader=health_reader
         self.gear_move_allowed=gear_move_allowed;self.gear_move_times={}
         self.ammo_in_flight={} # at most one outstanding observed reserve per exact body
@@ -407,6 +409,11 @@ class Vacuum:
         if high_gear_only is not None and type(high_gear_only) is not bool:raise ValueError('invalid rarity filter')
         self.categories,self.radius=categories,radius
         if high_gear_only is not None:self.high_gear_only=high_gear_only
+        return True
+
+    def set_ammo_policy(self,strict):
+        if type(strict) is not bool or self.record is None or self.busy or self.fault or not self.continuous or self.thread()!=self.record[2]:return False
+        self.strict_ammo=strict
         return True
 
     def gear_position(self,origin,vendors):
@@ -565,6 +572,7 @@ class Vacuum:
                             body=result[1][4][0]
                             if body not in ammo_ratios:ammo_ratios[body]=self.ammo_need(pawn,body)
                             ratio=ammo_ratios[body]
+                            if self.strict_ammo and ratio is None:continue
                             if ratio==1:
                                 self.ammo_in_flight.pop(body,None);continue
                             if self.continuous and not self.ammo_ready(body,ratio,origin,lev,now):continue
@@ -637,7 +645,7 @@ class Vacuum:
                     # a previously witnessed reserve becomes unreadable.
                     if latest_ratio==1:
                         self.ammo_in_flight.pop(item_key[4][0],None);continue
-                    if ratio is not None and latest_ratio is None:continue
+                    if (self.strict_ammo or ratio is not None) and latest_ratio is None:continue
                     if self.continuous and not self.ammo_ready(item_key[4][0],latest_ratio,latest_origin,key[-1],self.clock()):continue
                 if kind=='health' and self.health_reader is not None:
                     latest_health=self.health_need(pawn)
