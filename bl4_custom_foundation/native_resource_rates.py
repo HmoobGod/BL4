@@ -751,3 +751,64 @@ def original_pool_identity(mode,key):
     # Maxima are witnesses, not identities. A handle must still be removable
     # after an anomalous maximum change if the original owner/pool is intact.
     return definition,(pool[:2] if mode in RESOURCE_MODES else pool[0])
+
+
+def direct_named_cooldown(binding,context,ht,inline,find,soft_identifier,direct,external):
+    """Alternate native rate resolver when component-reference getters are absent.
+
+    Only exact ordinary named main pools are admitted. The reflected pawn
+    percent getter independently corroborates the direct native pool; no
+    component reference construction, pool refill, or shared definition edit.
+    The returned modifier still uses the existing one-handle lifecycle.
+    """
+    from .skill_pulse import candidates,handle,direct_sample
+    supported={FORGE_RESOURCE:FORGE_MODE, **{r:m for m,(_,r) in NAMED_COOLDOWN_TARGETS.items()}}
+    maximum=None
+    def layout(cleanup=False):
+        pc,pawn,state,ok=context()
+        if ok is False and not cleanup:raise EligibilityLost('local cooldown session ended')
+        if (ok is not True and not (cleanup and ok is False) or pawn.Class._path_name()!='/Script/OakGame.OakCharacter'
+                or 'Default__' in pawn._path_name() or identity(pc.Pawn)!=identity(pawn)
+                or (not cleanup and enum_name(pawn.HealthCondition)!='Healthy')):
+            raise ValueError('eligible original local cooldown owner required')
+        skills=find()
+        if len(skills)>256:raise ValueError('skill search exceeds bound')
+        owned=[s for s in skills if s.SkillOwner is not None and identity(s.SkillOwner)==identity(pawn)]
+        found=[(s,c) for s in owned for c in candidates(s,pawn,ht,inline,soft_identifier,None)]
+        if len(found)!=1:raise ValueError('unique ordinary named cooldown unavailable')
+        skill,(script,_,cid,resources,keys,origin,peers)=found[0]
+        name=resources[0]._name
+        if name not in supported or peers or origin[2] or any(handle(h,ht)[1]!=direct[3] for h in resources):
+            raise ValueError('exact ordinary named main cooldown required')
+        objs=(pc,pawn,state,skill,script)
+        key=(identity(skill),identity(script),cid,keys,origin)
+        return objs,key,resources,supported[name]
+    initial=layout()
+    mode=initial[3]
+    def resolve(cleanup_only=False,structural=False):
+        nonlocal maximum
+        objs,key,resources,actual=layout(cleanup_only)
+        if actual!=mode:raise ValueError('original named cooldown changed')
+        d,dk=binding.definition(mode)
+        if handle(resources[0],ht)!=handle(d.Context.ResourceDef,ht):
+            raise ValueError('native definition and named cooldown disagree')
+        if not structural:
+            cur,ratio=direct_sample(direct,objs[1],resources[0],ht)
+            actual_ratio=numeric(external(objs[1]))
+            if not 0<=actual_ratio<=1 or abs(actual_ratio-ratio)>.005:
+                raise ValueError('pawn cooldown getter disagrees with named resource')
+            if cur>0 and ratio>0:
+                observed=cur/ratio
+                if not 0<observed<=1e9:raise ValueError('invalid inferred cooldown maximum')
+                if maximum is None:maximum=observed
+                elif not math.isclose(maximum,observed,rel_tol=.005):raise ValueError('named cooldown maximum changed')
+            elif not (cur==ratio==0 and maximum is not None):
+                raise ValueError('positive initial named cooldown witness required')
+        again=layout(cleanup_only)
+        if (tuple(identity(o) for o in again[0])!=tuple(identity(o) for o in objs) or again[1]!=key
+                or again[3]!=mode or handle(again[2][0],ht)!=handle(resources[0],ht)):
+            raise ValueError('named cooldown changed during observation')
+        return objs,(dk,(key,maximum)),d
+    resolve.original=lambda:resolve(True,True)
+    resolve.restored=lambda:resolve(True)
+    return mode,resolve

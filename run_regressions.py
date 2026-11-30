@@ -484,6 +484,9 @@ for t in flatten(loader.loadTestsFromTestCase(SDKWeaponEnumTests)):
 from test_persistent_charge import PersistentChargeTests
 for t in flatten(loader.loadTestsFromTestCase(PersistentChargeTests)):
     unique[t.id()]=t
+from test_direct_cooldown_fallback import DirectCooldownFallback
+for t in flatten(loader.loadTestsFromTestCase(DirectCooldownFallback)):
+    unique[t.id()]=t
 assert all(not isinstance(t,unittest.loader._FailedTest) for t in unique.values())
 result=unittest.TextTestRunner(verbosity=2).run(unittest.TestSuite(unique.values()))
 raise SystemExit(not result.wasSuccessful())

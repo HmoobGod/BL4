@@ -48,6 +48,19 @@ def bind_action_percent(functions, existing, mode, ref_type):
         out.append(existing(functions,path,sig))
     return tuple(out)
 
+
+def bind_external_cooldown(functions,existing):
+    """Exact independent pawn getter; no component-reference binding needed."""
+    path=ACTION+'GetCooldownAsPercent'
+    matches=[f for f in functions if f._path_name()==path]
+    if len(matches)!=1:raise ValueError('external cooldown getter unavailable')
+    fn=matches[0];ps=tuple(fn._properties())
+    sig=(('target','ZObjectProperty'),('ReturnValue','ZFloatProperty'))
+    if (fn.NumParams!=2 or fn.Outer._path_name()!=ACTION[:-1] or tuple((str(p.Name),type(p).__name__) for p in ps)!=sig
+            or any(p.ArrayDim!=1 for p in ps) or ps[0].PropertyClass._path_name()!='/Script/OakGame.OakCharacter'):
+        raise ValueError('external cooldown getter signature mismatch')
+    return existing(functions,path,sig)
+
 NATIVE_REFILL_NAMES=('RefillCooldownInternal','RefillDurationInternal')
 # Independently implemented named main-cooldown path. These are factual game
 # resource identifiers reported in the Save Editor 1.0.19 resource table notes;

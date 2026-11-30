@@ -1682,6 +1682,22 @@ def make_native_resource_rate(mode,selection,*,persistent=False,luck_category=No
             from .shield_rates import bind as bind_shield
             shield_getter=bind_shield(functions,loot_bound)
     elif mode!=LUCK_MODE:
+        # Only absence of a component-reference getter admits the alternate
+        # ordinary named route. Never switch after a full binding or a live
+        # readback fails; the alternate route validates its own distinct APIs.
+        if mode=='cooldown':
+            from .skill_pulse import PATH as POOL_PATH, ACTION, bind_external_cooldown
+            from .native_resource_rates import direct_named_cooldown
+            component_paths={POOL_PATH+n for n in ('GetCurrentPercentage','GetCurrentValue','GetMaxValue')} | {ACTION+'GetCooldownAsPercentInternal'}
+            observed=[f._path_name() for f in functions]
+            if any(observed.count(p)==0 for p in component_paths) and all(observed.count(p)<=1 for p in component_paths):
+                direct=bind_direct_cooldown(functions,loot_bound,read_only=True)
+                external=bind_external_cooldown(functions,loot_bound)
+                actual_mode,resolve=direct_named_cooldown(binding,context,u.FGameDataHandle,u.WrappedInlineStruct,
+                    lambda:sdk.find_all('GbxSkill',exact=True),getattr(getattr(u,'ZSoftObjectProperty',None),'_get_identifier_from_array',None),direct,external)
+                trial=NativeRateTrial(actual_mode,binding,resolve,u.WeakPointer,time.monotonic,threading.get_ident,report_live,permitted,
+                    lambda key:original_pool_identity(actual_mode,key),selection=selection,continuous=persistent)
+                return trial
         ref,api=bind(functions,loot_bound,read_only=True)
         adaptive=bind_action_percent(functions,loot_bound,mode,ref)
         direct=None
