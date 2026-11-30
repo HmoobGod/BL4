@@ -11,6 +11,12 @@ if(WIN32)
   # Original upstream BSD-2-Clause dependency, fetched unmodified only for this executable.
   FetchContent_Declare(minhook GIT_REPOSITORY https://github.com/TsudaKageyu/minhook.git GIT_TAG c3fcafdc10146beb5919319d0683e44e3c30d537)
   FetchContent_MakeAvailable(minhook)
+  find_package(Python3 REQUIRED COMPONENTS Interpreter)
+  execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../xp_site/prepare_minhook_continuation.py" "${minhook_SOURCE_DIR}"
+    RESULT_VARIABLE relocation_patch_result)
+  if(NOT relocation_patch_result EQUAL 0)
+    message(FATAL_ERROR "Pinned MinHook continuation patch failed")
+  endif()
   target_link_libraries(reward_fixture PRIVATE minhook)
   # Compile exactly the existing candidate gateway/decision with its Windows ABI.
   find_program(BL4_CLANGXX NAMES clang++ REQUIRED)
