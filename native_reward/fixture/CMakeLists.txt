@@ -10,6 +10,7 @@ if(WIN32)
   include(FetchContent)
   # Original upstream BSD-2-Clause dependency, fetched unmodified only for this executable.
   FetchContent_Declare(minhook GIT_REPOSITORY https://github.com/TsudaKageyu/minhook.git GIT_TAG c3fcafdc10146beb5919319d0683e44e3c30d537)
+  set(BUILD_SHARED_LIBS OFF CACHE BOOL "Use isolated static MinHook" FORCE)
   FetchContent_MakeAvailable(minhook)
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
   execute_process(COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../xp_site/prepare_minhook_continuation.py" "${minhook_SOURCE_DIR}"
@@ -43,6 +44,12 @@ if(WIN32)
     COMMAND "${BL4_CLANG}" --target=x86_64-pc-windows-msvc -c "${xpdir}/entry_gateway.S" -o "${entry_obj}"
     DEPENDS "${xpdir}/entry_gateway.S" "${xpdir}/decision.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/../reward_core.cpp" VERBATIM)
   set_source_files_properties("${entry_obj}" "${entry_decision}" "${entry_core}" PROPERTIES GENERATED TRUE EXTERNAL_OBJECT TRUE)
+  add_custom_target(xp_entry_objects DEPENDS "${entry_obj}" "${entry_decision}" "${entry_core}")
+  # Actual production-preparation library. No activation export or game receipt.
+  add_library(bl4_xp_entry_preparation SHARED "${xpdir}/entry_prepare.cpp"
+    "${xpdir}/trampoline_unwind.cpp" "${entry_decision}" "${entry_core}" "${entry_obj}")
+  target_link_libraries(bl4_xp_entry_preparation PRIVATE minhook)
+  add_dependencies(bl4_xp_entry_preparation xp_entry_objects)
   set(entry_target_obj "${CMAKE_CURRENT_BINARY_DIR}/xp_entry_witness_target.obj")
   add_custom_command(OUTPUT "${entry_target_obj}"
     COMMAND "${BL4_CLANG}" --target=x86_64-pc-windows-msvc -c "${xpdir}/entry_witness_target.S" -o "${entry_target_obj}"
@@ -51,6 +58,7 @@ if(WIN32)
   add_executable(xp_entry_witness "${xpdir}/entry_witness.cpp" "${xpdir}/entry_witness_target.cpp"
     "${xpdir}/trampoline_unwind.cpp" "${entry_target_obj}" "${entry_decision}" "${entry_core}" "${entry_obj}")
   target_link_libraries(xp_entry_witness PRIVATE minhook Threads::Threads)
+  add_dependencies(xp_entry_witness xp_entry_objects bl4_xp_entry_preparation)
   set(unwind_obj "${CMAKE_CURRENT_BINARY_DIR}/unwind_witness_target.obj")
   add_custom_command(OUTPUT "${unwind_obj}"
     COMMAND "${BL4_CLANG}" --target=x86_64-pc-windows-msvc -c "${xpdir}/unwind_witness_target.S" -o "${unwind_obj}"

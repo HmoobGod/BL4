@@ -2,6 +2,9 @@
 #include <cstdlib>
 #include <iostream>
 #include <thread>
+#include <vector>
+#include <string>
+#include <cstring>
 #ifdef _WIN32
 #include <windows.h>
 #include <MinHook.h>
@@ -37,6 +40,38 @@ int main() {
     DWORD64 base=0;
     auto entry=RtlLookupFunctionEntry(reinterpret_cast<DWORD64>(&bl4_xp_entry_gateway),&base,nullptr);
     check(entry!=nullptr && base+entry->BeginAddress==reinterpret_cast<DWORD64>(&bl4_xp_entry_gateway));
+    // Exercise the actual separately built preparation DLL on the benign
+    // main-image function. No executable code modification is permitted.
+    wchar_t executable[32768]{};
+    auto length=GetModuleFileNameW(nullptr,executable,32768);
+    check(length>0 && length<32768);
+    std::wstring dll_path(executable,length);
+    dll_path.resize(dll_path.find_last_of(L"\\/")+1);
+    dll_path+=L"bl4_xp_entry_preparation.dll";
+    auto lib=LoadLibraryW(dll_path.c_str());check(lib!=nullptr);
+    using Prepare=u32(*)(u32,u32,const unsigned char*,u32,u32,const unsigned char*,u32);
+    using Discard=u32(*)();
+    auto prepare=reinterpret_cast<Prepare>(GetProcAddress(lib,"bl4_xp_prepare_entry"));
+    auto discard=reinterpret_cast<Discard>(GetProcAddress(lib,"bl4_xp_discard_prepared_entry"));
+    check(prepare&&discard);
+    DWORD64 image=0;
+    auto fn=RtlLookupFunctionEntry(reinterpret_cast<DWORD64>(&witness_award),&image,nullptr);
+    check(fn&&image==reinterpret_cast<DWORD64>(GetModuleHandleW(nullptr)));
+    auto* body=reinterpret_cast<const unsigned char*>(image+fn->BeginAddress);
+    auto* meta=reinterpret_cast<const unsigned char*>(image+fn->UnwindData);
+    const auto body_size=fn->EndAddress-fn->BeginAddress;
+    const u32 meta_size=4+2*((meta[2]+1)&~1u);
+    std::vector<unsigned char> original(body,body+body_size), wrong=original;
+    wrong[0]^=1;
+    check(prepare(fn->BeginAddress,fn->EndAddress,wrong.data(),body_size,fn->UnwindData,meta,meta_size)==0);
+    check(prepare(fn->BeginAddress,fn->EndAddress,original.data(),body_size,fn->UnwindData,meta,meta_size)==1);
+    check(std::memcmp(body,original.data(),body_size)==0);
+    check(prepare(fn->BeginAddress,fn->EndAddress,original.data(),body_size,fn->UnwindData,meta,meta_size)==0);
+    check(discard()==1);check(discard()==1);
+    check(std::memcmp(body,original.data(),body_size)==0);
+    check(prepare(fn->BeginAddress,fn->EndAddress,original.data(),body_size,fn->UnwindData,meta,meta_size)==1);
+    check(discard()==1);
+    check(std::memcmp(body,original.data(),body_size)==0);
     check(MH_Initialize()==MH_OK);
     const auto target=reinterpret_cast<void*>(&witness_award);
     check(MH_CreateHook(target,reinterpret_cast<void*>(&bl4_xp_entry_gateway),&trampoline)==MH_OK);
