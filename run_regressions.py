@@ -493,6 +493,9 @@ for t in flatten(loader.loadTestsFromTestCase(NativeXPTrackBinding)):
 from test_xp_observation import XPObservationTests
 for t in flatten(loader.loadTestsFromTestCase(XPObservationTests)):
     unique[t.id()]=t
+from test_f8_clean import CleanF8
+for t in flatten(loader.loadTestsFromTestCase(CleanF8)):
+    unique[t.id()]=t
 assert all(not isinstance(t,unittest.loader._FailedTest) for t in unique.values())
 result=unittest.TextTestRunner(verbosity=2).run(unittest.TestSuite(unique.values()))
 raise SystemExit(not result.wasSuccessful())
