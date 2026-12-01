@@ -3,8 +3,8 @@ Never invokes, blocks, replaces, or replays the request. No timer or ammo write.
 """
 from .gameplay_fields import identity
 from .session_control import Controller
-from .weapon_rates import active_weapon, mode
-from .reload_assist import REQUEST, REQUEST_SIG
+from .weapon_rates import active_weapon, mode, weapon_state_name
+from .reload_assist import REQUEST, request_signature
 
 
 def request_function(sdk):
@@ -13,10 +13,7 @@ def request_function(sdk):
     if len(matches) != 1:
         raise ValueError('reload request missing or ambiguous')
     fn = matches[0]
-    props = tuple(fn._properties())
-    if (fn.Outer._path_name() != REQUEST.rsplit(':',1)[0] or fn.NumParams != 2
-            or tuple((str(p.Name),type(p).__name__) for p in props) != REQUEST_SIG
-            or any(p.ArrayDim != 1 for p in props)):
+    if not request_signature(fn):
         raise ValueError('reload request signature mismatch')
     return fn
 
@@ -76,11 +73,19 @@ class ReloadWindow:
             pc,pawn,state,ok = self.context()
             w = active_weapon(pawn)
             if not ok or identity(w) != identity(obj): return
-            index, flags = args.UseModeIndex, args.Flags_0
+            index = args.UseModeIndex
+            # Reflected names can differ from historical generated headers.
+            # Never interpret ambiguous or absent flags as a normal request.
+            missing = object()
+            values = [v for n in ('Flags', 'Flags_0') if (v := getattr(args,n,missing)) is not missing]
+            if len(values)!=1:
+                self.note('local request flags missing or ambiguous; native request unchanged')
+                return
+            flags = values[0]
             if type(index) is not int or index != mode(w) or type(flags) is not int or flags != 0:
                 self.note('local request mode or flags unsupported; native request unchanged')
                 return
-            if str(w.CurrentState) != 'Active':
+            if weapon_state_name(w.CurrentState) != 'Active':
                 self.note('local request weapon not idle; native request unchanged')
                 return
             self.root = (self.thread(), identity(w), index, self.clock(), selection)

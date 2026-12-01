@@ -15,9 +15,13 @@ class WorldDropTests(unittest.TestCase):
         self.handle_type=t('DataTableValueHandle',C.WORLD_HANDLE,p('DataTable','ZGbxDefPtrProperty'),p('RowName','ZNameProperty'),p('ColumnName','ZNameProperty'))
         self.param_type=t('GbxParam',C.WORLD_PARAM)
         self.handle=WrappedStruct(_type=self.handle_type,DataTable=FGbxDefPtr(C.WORLD_TABLE,self.table,True),RowName='Normal',ColumnName=sorted(C.WORLD_COLUMNS)[0])
-        self.native=WrappedStruct(_type=self.param_type,value=.15);self.calls=[];self.on_get=None;self.on_read=None;self.on_make=None;self.witness_bad=False
+        self.native=WrappedStruct(_type=self.param_type,value=.15);self.calls=[];self.on_get=None;self.on_read=None;self.on_make=None;self.witness_bad=False;self.out_echo=True;self.bad_handle=False;self.bad_param=False;self.missing_echo=False
         self.objects={}
         for path,props,call in ((C.WORLD_GET,[p('ValueHandle','ZStructProperty',Struct=self.handle_type),p('ContextSource','ZObjectProperty',PropertyClass=Node(Name='/Script/CoreUObject.Object')),p('ReturnValue','ZStructProperty',Struct=self.param_type)],self.get_native),(C.WORLD_READ,[p('GbxParam','ZStructProperty',Struct=self.param_type),p('Context','ZObjectProperty',PropertyClass=Node(Name='/Script/CoreUObject.Object')),p('ReturnValue','ZFloatProperty')],self.read),(C.WORLD_MAKE,[p('Value','ZFloatProperty'),p('ReturnValue','ZStructProperty',Struct=self.param_type)],self.make)):
+            # Historical SDK flags: const input, reference + OutParm; native
+            # return is OutParm + ReturnParm and excluded from echo list.
+            for i,prop in enumerate(props):prop.PropertyFlags=0x580 if i==len(props)-1 else 0x80
+            if path!=C.WORLD_MAKE:props[0].PropertyFlags|=0x08000102
             prefix,name=path.rsplit(':',1);obj=self.objects.setdefault(prefix,Node());outer=Node(Name=prefix,ClassDefaultObject=obj)
             fn=Node(Name=path,Outer=outer,NumParams=len(props),_properties=lambda props=props:props)
             def bound(*a,call=call):self.assertTrue(f.hooks.bypassing);return call(*a)
@@ -28,11 +32,15 @@ class WorldDropTests(unittest.TestCase):
     def get_native(self,h,o):
         self.calls.append('get');self.assertIs(h,self.handle)
         if self.on_get:self.on_get()
-        return self.native
+        if not self.out_echo or self.missing_echo:return self.native
+        echo=WrappedStruct(_type=self.handle_type,DataTable=h.DataTable,RowName='Elite' if self.bad_handle else h.RowName,ColumnName=h.ColumnName)
+        return self.native,echo
     def read(self,v,o):
         self.calls.append('read')
         if self.on_read:self.on_read()
-        return .123 if self.witness_bad and v is not self.native else v.value
+        value=.123 if self.witness_bad and v is not self.native else v.value
+        if not self.out_echo:return value
+        return value,Node() if self.bad_param else WrappedStruct(_type=self.param_type,value=v.value)
     def make(self,v):
         self.calls.append('make')
         if self.on_make:self.on_make()
@@ -84,6 +92,23 @@ class WorldDropTests(unittest.TestCase):
         with self.assertRaises(ValueError):self.bind()
         self.func.func.NumParams=3;self.f.funcs.remove(self.func.func)
         with self.assertRaises(ValueError):self.bind()
+    def test_invalid_table_echo_preserves_original_once(self):
+        l=self.start();self.event(l);self.bad_handle=True
+        self.assertIs(self.pre(l)[1],self.native);self.assertEqual(self.calls,['get']);self.assertTrue(l.stop_requested);self.assertEqual(l.count,0)
+    def test_missing_table_echo_preserves_original_once(self):
+        l=self.start();self.event(l);self.missing_echo=True
+        self.assertIs(self.pre(l)[1],self.native);self.assertEqual(self.calls,['get']);self.assertTrue(l.stop_requested)
+    def test_invalid_float_echo_preserves_original_once(self):
+        l=self.start();self.event(l);self.bad_param=True
+        self.assertIs(self.pre(l)[1],self.native);self.assertEqual(self.calls,['get','read']);self.assertTrue(l.stop_requested)
+    def test_explicit_scalar_signature_supported(self):
+        for path in (self.C.WORLD_GET,self.C.WORLD_READ):
+            next(f for f in self.f.funcs if f._path_name()==path)._properties()[0].PropertyFlags=0x80
+        self.out_echo=False;self.binding=self.bind();l=self.start();self.event(l)
+        self.assertAlmostEqual(self.pre(l)[1].value,.45)
+    def test_mutable_output_refused(self):
+        self.func.func._properties()[0].PropertyFlags=0x08000180
+        with self.assertRaisesRegex(ValueError,'mutable output'):self.bind()
     def test_partial_cleanup(self):
         self.f.hooks.fail_on=self.C.DROP_PATH;l=self.lane();self.assertFalse(l.begin());self.assertFalse(self.f.hooks.entries)
     def test_factory(self):

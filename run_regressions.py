@@ -473,6 +473,29 @@ for cls in (ReloadSyncRepair, IsolatedTrialVisibility, AmmoBindingReadiness):
     for name in cls.__dict__:
         if name.startswith('test_'):
             t=cls(name);unique[t.id()]=t
+from test_independent_wiring import Wiring, AppendCompatibility
+for cls in (Wiring, AppendCompatibility):
+    for name in cls.__dict__:
+        if name.startswith("test_"):
+            t=cls(name);unique[t.id()]=t
+from test_sdk_weapon_enum import SDKWeaponEnumTests
+for t in flatten(loader.loadTestsFromTestCase(SDKWeaponEnumTests)):
+    unique[t.id()]=t
+from test_persistent_charge import PersistentChargeTests
+for t in flatten(loader.loadTestsFromTestCase(PersistentChargeTests)):
+    unique[t.id()]=t
+from test_direct_cooldown_fallback import DirectCooldownFallback
+for t in flatten(loader.loadTestsFromTestCase(DirectCooldownFallback)):
+    unique[t.id()]=t
+from test_native_xp_track_binding import NativeXPTrackBinding
+for t in flatten(loader.loadTestsFromTestCase(NativeXPTrackBinding)):
+    unique[t.id()]=t
+from test_xp_observation import XPObservationTests
+for t in flatten(loader.loadTestsFromTestCase(XPObservationTests)):
+    unique[t.id()]=t
+from test_f8_clean import CleanF8
+for t in flatten(loader.loadTestsFromTestCase(CleanF8)):
+    unique[t.id()]=t
 assert all(not isinstance(t,unittest.loader._FailedTest) for t in unique.values())
 result=unittest.TextTestRunner(verbosity=2).run(unittest.TestSuite(unique.values()))
 raise SystemExit(not result.wasSuccessful())

@@ -21,6 +21,7 @@ RELOAD_TRIAL_KEY = 'native_weapon_reload'
 FIRE_RATE_TRIAL_KEY = 'native_weapon_fire_rate'
 CHARGE_TRIAL_KEY = 'native_weapon_charge_speed'
 KILL_XP_EVENT_KEY = 'kill_xp_event'
+XP_OBSERVE_KEY = 'observe_kill_xp'
 DIFFICULTY_XP_EVENT_KEY = 'difficulty_xp_event'
 ENEMY_BASE_XP_EVENT_KEY = 'enemy_base_xp_event'
 ERIDIUM_OVERLAP_KEY = 'eridium_overlap_event'
@@ -69,7 +70,7 @@ def toggle(identifier, label):
 
 
 CATEGORIES = [
-    ('combat', 'Combat', [SliderOption('damage', 1., .5, 5., step=.1, is_integer=False, display_name='Damage multiplier', description='Experimental equipped ordinary gun damage; 1x restores. Not a global damage multiplier.'), SliderOption('fire_rate', 1., .5, 3., step=.1, is_integer=False, display_name=FEATURES['fire_rate'][0], description='Experimental native weapon rate; enabled feature follows supported idle weapons.'), SliderOption('reload', 1., .5, 3., step=.1, is_integer=False, display_name=FEATURES['reload'][0], description='Experimental stock reload duration; enabled feature follows supported idle weapons. 1x restores.'), SliderOption('swap_time', 1., .5, 3., step=.1, is_integer=False, display_name=FEATURES['swap_time'][0], description='Local native time scale candidate; individual toggle; direction of gameplay effect unverified. 1x restores.'), *[SliderOption(k, 1., .1, 3., step=.1, is_integer=False, display_name=FEATURES[k][0], description='Experimental weapon field; enabled feature follows supported idle weapons. Lower scales the field down. Native effect unverified. 1x restores.') for k in ('weapon_spread', 'weapon_recoil')], slider('weapon_status_damage', FEATURES['weapon_status_damage'][0]), slider('fire_damage', 'Fire damage multiplier'), SliderOption('critical_damage', 1., .5, 3., step=.1, is_integer=False, display_name=FEATURES['critical_damage'][0], description='Existing pawn default critical-hit multiplier only; does not force critical hits. Manual experimental activation; 1x restores.'), SliderOption('splash_damage', 1., .5, 3., step=.1, is_integer=False, display_name=FEATURES['splash_damage'][0], description='Existing local causer splash damage only, not radius size or general damage. Isolated manual experiment; 1x restores.'),
+    ('combat', 'Combat', [SliderOption('damage', 1., .5, 5., step=.1, is_integer=False, display_name='Damage multiplier', description='Experimental equipped ordinary gun damage; 1x restores. Not a global damage multiplier.'), SliderOption('fire_rate', 1., .5, 3., step=.1, is_integer=False, display_name=FEATURES['fire_rate'][0], description='Experimental native weapon rate; enabled feature follows supported idle weapons.'), SliderOption('weapon_charge_speed', 1., .5, 3., step=.1, is_integer=False, display_name=FEATURES['weapon_charge_speed'][0], description='Experimental equipped charge duration; higher is faster, 1x restores.'), SliderOption('reload', 1., .5, 3., step=.1, is_integer=False, display_name=FEATURES['reload'][0], description='Experimental stock reload duration; enabled feature follows supported idle weapons. 1x restores.'), SliderOption('swap_time', 1., .5, 3., step=.1, is_integer=False, display_name=FEATURES['swap_time'][0], description='Local native time scale candidate; individual toggle; direction of gameplay effect unverified. 1x restores.'), *[SliderOption(k, 1., .1, 3., step=.1, is_integer=False, display_name=FEATURES[k][0], description='Experimental weapon field; enabled feature follows supported idle weapons. Lower scales the field down. Native effect unverified. 1x restores.') for k in ('weapon_spread', 'weapon_recoil')], slider('weapon_status_damage', FEATURES['weapon_status_damage'][0]), slider('fire_damage', 'Fire damage multiplier'), SliderOption('critical_damage', 1., .5, 3., step=.1, is_integer=False, display_name=FEATURES['critical_damage'][0], description='Existing pawn default critical-hit multiplier only; does not force critical hits. Manual experimental activation; 1x restores.'), SliderOption('splash_damage', 1., .5, 3., step=.1, is_integer=False, display_name=FEATURES['splash_damage'][0], description='Existing local causer splash damage only, not radius size or general damage. Isolated manual experiment; 1x restores.'),
         SliderOption('critical_chance', 1., 1., 21., step=1., is_integer=True, display_name=FEATURES['critical_chance'][0], description='Stored 1 = original; 2–21 add 1–20 percentage points to native default chance, not guaranteed crits. Manual experiment.'),
         SliderOption('splash_radius', 1., .5, 2., step=.1, is_integer=False, display_name=FEATURES['splash_radius'][0], description='Local splash coverage only; no damage magnitude or attack changes. Manual experiment; 1x restores.'),
         SliderOption('melee_cooldown', 1., .5, 2., step=.1, is_integer=False, display_name=FEATURES['melee_cooldown'][0], description='Experimental local melee cooldown scale; higher speed shortens the scale. Manual activation only; 1x restores.'),
@@ -127,7 +128,7 @@ _JUMP_EVENT_PATH = '/Script/Engine.Character:OnJumped'
 _JUMP_EVENT_ID = 'bl4_custom_second_jump_event_v0751exp'
 _jump_event_attempted = False
 _jump_event_owned = False
-_AUTOMATION_COMPATIBLE = frozenset(('walk_speed','jump','gravity','damage_taken','healing_received','repair_cooldown','repair_duration','dash_speed','glide_speed','fire_damage','shock_damage','corrosive_damage','cryo_damage','radiation_damage','double_jump_cost','dash_cost','glide_cost','swap_time','repair_health','fire_rate','weapon_spread','weapon_recoil','reload','ammo_regen_rate','ammo_regen_delay', 'glide_air_control', 'glide_boost', 'glide_acceleration', 'glide_deceleration', 'grapple_cost', 'slam_cost')) | CAPACITY_KEYS | SHIELD_KEYS | NEW_MOVE_KEYS | {GADGET_KEY, PLAYER_AMMO_KEY} | RARITY_KEYS | LIFE_KEYS | {'damage','weapon_status_damage'}
+_AUTOMATION_COMPATIBLE = frozenset(('walk_speed','jump','gravity','damage_taken','healing_received','repair_cooldown','repair_duration','dash_speed','glide_speed','fire_damage','shock_damage','corrosive_damage','cryo_damage','radiation_damage','double_jump_cost','dash_cost','glide_cost','swap_time','repair_health','fire_rate','weapon_spread','weapon_recoil','reload','ammo_regen_rate','ammo_regen_delay', 'glide_air_control', 'glide_boost', 'glide_acceleration', 'glide_deceleration', 'grapple_cost', 'slam_cost')) | CAPACITY_KEYS | SHIELD_KEYS | NEW_MOVE_KEYS | {GADGET_KEY, PLAYER_AMMO_KEY} | RARITY_KEYS | LIFE_KEYS | {'damage','weapon_status_damage','weapon_charge_speed'}
 _ground_selection = next(o for o in PREVIEW if o.identifier == 'walk_speed')
 VACUUM_PREFS = {k: BoolOption('vacuum_pref_'+k, False, display_name='Saved vacuum '+k) for k in ('ammo','cash','eridium','health','gear')}
 VACUUM_HIGH_PREF = BoolOption('vacuum_pref_high_gear', False, display_name='Saved vacuum legendary/pearlescent beams only')
@@ -187,7 +188,8 @@ _status = 'No unapplied changes.'
 _backend = None
 _reward_summary = "Not checked. Read-only checks are available on demand."
 _menu_close_ready = False
-_compact_view = None  # default compact in persistent mode, full in manual mode
+_compact_view = None  # preview filtering remains independent of explanation visibility
+_show_menu_details = False  # presentation only; default clean view
 _focus_controls = False  # runtime-only opt-in; no change to saved gameplay options
 _focus_pages = {}
 _action_panels = {}  # runtime-only, independent of feature-row page
@@ -529,6 +531,12 @@ def draw_feature_toggle(ui, option):
         set_feature_enabled(option, chosen)
 
 
+def menu_status_line(ui, text):
+    """An unchecked control already communicates Off; keep every other status."""
+    if _show_menu_details or not (text == "Off" or text.endswith(": Off")):
+        ui.text(text)
+
+
 def native_rate_selection(ui, mode):
     option=NATIVE_RATE_OPTIONS[mode]
     edited,value=ui.slider_float(option.display_name+'##'+option.identifier,float(displayed_selection(option)),option.min_value,option.max_value,'%.1fx')
@@ -538,7 +546,7 @@ def native_rate_selection(ui, mode):
     draw_feature_toggle(ui,flag)
     group=_automation_leases.get(CATEGORY_LANE)
     grouped=mode=='melee' and group is not None and getattr(group,'melee_scale',None) is not None
-    ui.text(mode+' native rate: '+('Combined combat: '+group.phase+' (gameplay unverified)' if grouped else _automation_status.get('native_rate_'+mode,'Waiting') if feature_enabled(flag) else 'Off'))
+    menu_status_line(ui, mode+' native rate: '+('Combined combat: '+group.phase+' (gameplay unverified)' if grouped else _automation_status.get('native_rate_'+mode,'Waiting') if feature_enabled(flag) else 'Off'))
     return displayed_selection(option)
 
 
@@ -552,7 +560,7 @@ def isolated_trial_button(ui, label):
 
 
 def draw():
-    global _category, _status, _compact_view, _vacuum_radius, _focus_controls, _vacuum_high_gear
+    global _category, _status, _compact_view, _vacuum_radius, _focus_controls, _vacuum_high_gear, _show_menu_details
     if _backend is None or not mod.is_enabled:
         return
     if sync_window_close():
@@ -564,7 +572,15 @@ def draw():
         close_menu()
         return
     ui.text('BL4 CUSTOM | v0.7.62-experimental')
-    ui.text_wrapped('Sliders select values only. Enable a persistent feature or press its isolated Test button. If a trial shows Restore All before Test, restore first, then press Test again.')
+    changed_details, selected_details = ui.checkbox('Show explanations and technical details', _show_menu_details)
+    if changed_details:
+        _show_menu_details = selected_details is True
+    def detail(full, brief=None):
+        if _show_menu_details:
+            ui.text_wrapped(full)
+        elif brief:
+            ui.text_wrapped(brief)
+    detail('Sliders select values only. Enable a persistent feature or press its isolated Test button. If a trial shows Restore All before Test, restore first, then press Test again.', 'Select a value, then enable or test. Experimental unless verified.')
     ui.text_wrapped('Restore All BEFORE travel, character changes, or network changes. Offline Local Only only.')
     global _offline_confirmed
     changed_auto, selected_auto = ui.checkbox(auto_consent.display_name+'##'+auto_consent.identifier, auto_consent.value is True)
@@ -593,13 +609,18 @@ def draw():
     edited_focus, focus_value = ui.checkbox('Reduced feature rows (6 per page)', _focus_controls)
     if edited_focus:
         _focus_controls = bool(focus_value)
-    if not compact or _loot_test_status.startswith(('HOLD', 'FAULT', 'STOP')):
+    if _show_menu_details or _loot_test_status != 'Inactive. Select weight and activate explicitly.':
         ui.text_wrapped(_loot_test_status)
-    ui.text("Session monitor: " + monitor_status())
+    monitor = monitor_status()
+    if _show_menu_details or not monitor.startswith("callback observed"):
+        ui.text("Session monitor: " + monitor)
     if health_fault() or automation_fault() or (_controller is not None and _controller.fault):
         ui.text_wrapped('FAULT LATCHED: exit game immediately; do not play.')
     if _controller is not None:
-        ui.text_wrapped('Active fields (gameplay unverified): ' + (', '.join(k + ' +' + str(r['selection']-1) + ' pp' if k == 'critical_chance' else k + ' ' + str(r.get('selection', '?')) + (' slots' if k in CAPACITY_KEYS else 'x') for k, r in _controller.records.items()) or 'None / vanilla'))
+        if _show_menu_details:
+            ui.text_wrapped('Active fields (gameplay unverified): ' + (', '.join(k + ' +' + str(r['selection']-1) + ' pp' if k == 'critical_chance' else k + ' ' + str(r.get('selection', '?')) + (' slots' if k in CAPACITY_KEYS else 'x') for k, r in _controller.records.items()) or 'None / vanilla'))
+        elif _controller.records:
+            ui.text('Active fields: '+str(len(_controller.records))+' (value changes; gameplay unverified)')
         if any(r.get('overfull_warning') for r in _controller.records.values()):
             ui.text_wrapped('CAPACITY RESTORE HOLD: remove excess items in this offline session, then restore. Do not travel, buy SDUs or exit while over capacity.')
     if any(l.record is not None for l in _automation_leases.values()) or (RELOAD_EVENT.value is True and AUTO_OPTIONS['reload'].value is True and auto_allowed()):
@@ -624,20 +645,22 @@ def draw():
         if not options:
             ui.text('No supported gameplay controls here; turn off Compact menu to view previews.')
     if _category == 0 and not compact:
-        ui.text_wrapped('Damage slider uses equipped ordinary gun fire behavior by default, or the explicitly selected actor formula backend. Separate isolated native gun test uses the same selection (formula-witnessed actor entry first, removable weapon attribute fallback). Elemental and incoming modifiers are separate; hit effects unverified.')
-    if _category == 1 and not compact:
-        ui.text_wrapped('Pickup cash: continuous formula-witnessed toggle or isolated 30-second trial. Eridium: isolated formula-witnessed trial only; actual award unverified. Previous enemy XP transaction failed; new kill-event XP trial is unverified; contract XP and Eridium calculation tests are separate, and only affect matching reflected calculations. Use a backup character; earned rewards are not reversed.')
-        ui.text_wrapped(_reward_summary)
-        if ui.button('Run read-only reward compatibility check'):
+        detail('Damage slider uses equipped ordinary gun fire behavior by default, or the explicitly selected actor formula backend. Separate isolated native gun test uses the same selection (formula-witnessed actor entry first, removable weapon attribute fallback). Elemental and incoming modifiers are separate; hit effects unverified.')
+    if _category == 1:
+        detail('Pickup cash: continuous formula-witnessed toggle or isolated 30-second trial. Eridium: isolated formula-witnessed trial only; actual award unverified. Previous enemy XP transaction failed; new kill-event XP trial is unverified; contract XP and Eridium calculation tests are separate, and only affect matching reflected calculations. Use a backup character; earned rewards are not reversed.', 'Reward tests unverified; backup character only. Earned rewards cannot be undone.')
+        if (not compact and _show_menu_details) or not _reward_summary.startswith('Not checked.'):
+            ui.text_wrapped(_reward_summary)
+        if not compact and ui.button('Run read-only reward compatibility check'):
             inspect_attribute_compatibility()
     if _category == 2 and not compact:
         ui.text_wrapped('Offline Local Only ONLY. Restore before travel, character change, or changing network mode. Other loot mods must be disabled.')
-        ui.text_wrapped(_loot_status)
+        if _show_menu_details or not _loot_status.startswith('Optional read-only rarity check;'):
+            ui.text_wrapped(_loot_status)
         if ui.button('Read-only rarity check'):
             inspect_loot_readonly()
-        ui.text_wrapped('Rarity weight is not a guaranteed drop probability. 0x common/uncommon is experimental; higher rarities stay positive.')
+        detail('Rarity weight is not a guaranteed drop probability. 0x common/uncommon is experimental; higher rarities stay positive.', 'Rarity weight is not drop probability.')
     if _category == 4 and not compact:
-        ui.text_wrapped('Ground speed: select a new 1–3x value (old saved values may be out of range). 1x restores. 2x targets walk floor 1080 / sprint 1656 (reference units/s); not exact speed multiplier.')
+        detail('Ground speed: select a new 1–3x value (old saved values may be out of range). 1x restores. 2x targets walk floor 1080 / sprint 1656 (reference units/s); not exact speed multiplier.', 'Ground speed is a floor; 1x restores.')
     if compact and _category == 2:
         ui.text('Rarity weight is not guaranteed drop probability; 1x restores.')
     if compact and _category == 4:
@@ -647,21 +670,21 @@ def draw():
         draw_feature_toggle(ui,option)
         edited, selected = ui.slider_float(DOUBLE_JUMP_RATE.display_name+'##'+DOUBLE_JUMP_RATE.identifier,float(displayed_selection(DOUBLE_JUMP_RATE)),.5,2.,'%.1fx')
         if edited: queue_auto_edit(DOUBLE_JUMP_RATE,selected)
-        ui.text('double_jump: '+(_automation_status.get('double_jump','Waiting') if feature_enabled(option) else 'Off'))
+        menu_status_line(ui, 'double_jump: '+(_automation_status.get('double_jump','Waiting') if feature_enabled(option) else 'Off'))
         if 'Vault Power' in visible_action_panels(ui,4,('Movement','Vault Power')):
-            ui.text_wrapped('Vault Power native recharge (experimental): individual persistent toggles; 1x restores. Higher delay speed shortens delay. No refill or cost changes.')
+            detail('Vault Power native recharge (experimental): individual persistent toggles; 1x restores. Higher delay speed shortens delay. No refill or cost changes.', 'Recharge speed: higher = faster.')
             for mode in ('vaultregen','vaultdelay','vaultdepleted'):
                 native_rate_selection(ui,mode)
-        ui.text_wrapped('Experimental second-jump velocity only; actual height unverified. Land before use; toggle lane to rearm after changing scale. First jump and shared goals unchanged.')
+        detail('Experimental second-jump velocity only; actual height unverified. Land before use; toggle lane to rearm after changing scale. First jump and shared goals unchanged.', 'Second jump: land first; rearm after scale changes.')
     if _category == 5:
         panels = visible_action_panels(ui, 5, ('Loot Vacuum', 'Automatic reload'))
-        ui.text_wrapped('Automation: movement, elemental, rarity weights and selected recovery fields compatible. Vacuum settings save automatically and update the active lease. Reload waits for a supported idle gun and reserve, including already-empty magazines after weapon/mode swaps or ammo recovery. Unsupported guns stop the lane. Toggle a stopped lane off/on to rearm.')
+        detail('Automation: movement, elemental, rarity weights and selected recovery fields compatible. Vacuum settings save automatically and update the active lease. Reload waits for a supported idle gun and reserve, including already-empty magazines after weapon/mode swaps or ammo recovery. Unsupported guns stop the lane. Toggle a stopped lane off/on to rearm.')
         for kind, option in AUTOMATION_OPTIONS.items():
             if kind not in ('vacuum','gear_pickup','reload') or ('Loot Vacuum' if kind in ('vacuum','gear_pickup') else 'Automatic reload') not in panels: continue
             draw_feature_toggle(ui,option)
-            ui.text(kind+': '+(_automation_status.get(kind, 'Waiting') if feature_enabled(option) else 'Off'))
+            menu_status_line(ui, kind+': '+(_automation_status.get(kind, 'Waiting') if feature_enabled(option) else 'Off'))
         if 'Loot Vacuum' in panels:
-            ui.text_wrapped('Experimental Loot Vacuum: select categories, then arm a short test or continuous session. Gear moves into separate nearby positions. Enable calibrated automatic equipment pickup to collect eligible gear after relocation; uncalibrated or out-of-reach gear remains for manual pickup. Full placement area pauses gear only; collected gear can free reserved positions. Health pickups require missing living flesh health. Completed moves are not reversed.')
+            detail('Experimental Loot Vacuum: select categories, then arm a short test or continuous session. Gear moves into separate nearby positions. Enable calibrated automatic equipment pickup to collect eligible gear after relocation; uncalibrated or out-of-reach gear remains for manual pickup. Full placement area pauses gear only; collected gear can free reserved positions. Health pickups require missing living flesh health. Completed moves are not reversed.', 'Pickup moves are not reversed.')
             if not health_active():
                 for kind in _vacuum_filters:
                     edited, selected = ui.checkbox('Vacuum '+kind+'##vacuum_'+kind, _vacuum_filters[kind])
@@ -681,20 +704,20 @@ def draw():
                 if not health_fault() and auto_master.value is not True and ui.button('Arm experimental Loot Vacuum (30 sec)'):
                     activate_feature('loot_vacuum', (tuple(k for k,v in _vacuum_filters.items() if v), _vacuum_radius) + ((True,) if _vacuum_high_gear else ()))
         if 'Automatic reload' in panels:
-            ui.text_wrapped('Experimental automatic reload: one ordinary native reload request after observed magazine depletion, within 30 seconds.')
+            detail('Experimental automatic reload: one ordinary native reload request after observed magazine depletion, within 30 seconds.')
             if not health_fault() and not health_active() and auto_master.value is not True and ui.button('Arm experimental automatic reload (30 sec)'):
                 activate_feature('reload_assist', 1.0)
-            ui.text_wrapped('Continuous experiment: repeat only after observed Reloading and two positive idle samples; 30 sec, max 10 requests. Native completion compatibility unverified.')
+            detail('Continuous experiment: repeat only after observed Reloading and two positive idle samples; 30 sec, max 10 requests. Native completion compatibility unverified.')
             if not health_fault() and not health_active() and auto_master.value is not True and ui.button('Arm continuous experimental reload (30 sec)'):
                 activate_feature('reload_continuous', 1.0)
     if _category == 6:
         panels = visible_action_panels(ui, 6, ('Recovery', 'Action skills'))
-        ui.text_wrapped('Continuous recovery assists: native refill pulses, not native regen-rate or recharge-delay modifiers. Stop on lost scope or ineffective refill; toggle to rearm. Already recovered health is not reversed.')
+        detail('Continuous recovery assists: native refill pulses, not native regen-rate or recharge-delay modifiers. Stop on lost scope or ineffective refill; toggle to rearm. Already recovered health is not reversed.', 'Refill assists, not native regen rates. Recovery cannot be undone.')
         for kind in ('health','shield','skill_cooldown','skill_duration'):
             if ('Recovery' if kind in ('health','shield') else 'Action skills') not in panels: continue
             option = AUTOMATION_OPTIONS[kind]
             draw_feature_toggle(ui,option)
-            ui.text(kind+': '+(_automation_status.get(kind, 'Waiting') if feature_enabled(option) else 'Off'))
+            menu_status_line(ui, kind+': '+(_automation_status.get(kind, 'Waiting') if feature_enabled(option) else 'Off'))
             if kind in RECOVERY_RATES:
                 rate=RECOVERY_RATES[kind]
                 edited, selected=ui.slider_float(rate.display_name+'##'+rate.identifier, float(displayed_selection(rate)), .1,1.,'%.1f%%')
@@ -716,38 +739,38 @@ def draw():
                 edited,selected=ui.checkbox(follow.display_name+'##'+follow.identifier,follow.value is True)
                 if edited:set_auto_setting(follow,selected)
         if 'Action skills' in panels:
-            ui.text_wrapped('Dedicated native refill requires adaptive mode, caps each addition at 1%, and checks readback. Supported named main cooldowns with charge/auxiliary pools use a separate pawn resource API; charge and auxiliary pools are not targeted. Rearm on mode changes. Native effect unverified.')
+            detail('Dedicated native refill requires adaptive mode, caps each addition at 1%, and checks readback. Supported named main cooldowns with charge/auxiliary pools use a separate pawn resource API; charge and auxiliary pools are not targeted. Rearm on mode changes. Native effect unverified.', 'Native refill requires adaptive mode; rearm on mode changes.')
         if 'Action skills' in panels:
-            ui.text_wrapped('Cross-Fire event gate: dedicated adaptive duration only; follow OFF; wait for a new activation after arming. Other skills are not admitted in this mode.')
-            ui.text_wrapped('Follow skill is optional: requires two fresh observations of a distinct supported replacement; changing follow mode requires lane rearm.')
-        ui.text_wrapped('Player and weapon ammo regeneration cannot overlap. If both are selected, all ammo regeneration modifiers restore until you choose one.')
+            detail('Cross-Fire event gate: dedicated adaptive duration only; follow OFF; wait for a new activation after arming. Other skills are not admitted in this mode.', 'Cross-Fire: adaptive duration, follow OFF; new activation required.')
+            detail('Follow skill is optional: requires two fresh observations of a distinct supported replacement; changing follow mode requires lane rearm.')
+        detail('Player and weapon ammo regeneration cannot overlap. If both are selected, all ammo regeneration modifiers restore until you choose one.', 'Choose player OR weapon ammo regeneration.')
         if 'Action skills' in panels:
-            ui.text_wrapped('Adaptive skill mode uses observed native pool change, capped at 3% per eligible sample; 1x adds nothing. Mode change requires toggling lane to rearm. Not an exact native multiplier.')
+            detail('Adaptive skill mode uses observed native pool change, capped at 3% per eligible sample; 1x adds nothing. Mode change requires toggling lane to rearm. Not an exact native multiplier.')
         if 'Recovery' in panels:
-            ui.text_wrapped('Native shield modifiers take priority over the shield pulse assist; flesh recovery remains independent. Restore before changing equipment if possible.')
+            detail('Native shield modifiers take priority over the shield pulse assist; flesh recovery remains independent. Restore before changing equipment if possible.', 'Shield rate takes priority over refill.')
         if 'Action skills' in panels:
-            ui.text_wrapped('Skill assists: unique ordinary skills, plus supported named primary cooldowns in dedicated adaptive mode. Charge and auxiliary pools are not modified. Not exact cooldown/duration multipliers.')
+            detail('Skill assists: unique ordinary skills, plus supported named primary cooldowns in dedicated adaptive mode. Charge and auxiliary pools are not modified. Not exact cooldown/duration multipliers.')
         if 'Recovery' in panels:
             option = AUTOMATION_OPTIONS['repair']
             draw_feature_toggle(ui,option)
-            ui.text('repair: '+(_automation_status.get('repair','Waiting') if feature_enabled(option) else 'Off'))
+            menu_status_line(ui, 'repair: '+(_automation_status.get('repair','Waiting') if feature_enabled(option) else 'Off'))
             if not health_fault() and not health_active() and auto_master.value is not True and ui.button('Arm automatic repair kit (35% health; one request)'):
                 activate_feature('repair_assist', 1.0)
             if not health_fault() and not health_active() and auto_master.value is not True and ui.button('Arm session automatic repair kit (experimental)'):
                 activate_feature('repair_assist_continuous', 1.0)
-            ui.text_wrapped('Automatic repair kit: existing charges only; saved enable uses up to 3 requests per rolling minute, with a witnessed completed use and recovered health before another episode; spare charges can be used without full recharge. Manual one-shot and session-only fallbacks remain unchanged. No retry; native acceptance unverified.')
-            ui.text_wrapped('Experimental health recovery: native flesh-only refill pulse, 30-second maximum, not a native regen-rate modifier. No FFYL. Actual game compatibility unverified.')
+            detail('Automatic repair kit: existing charges only; saved enable uses up to 3 requests per rolling minute, with a witnessed completed use and recovered health before another episode; spare charges can be used without full recharge. Manual one-shot and session-only fallbacks remain unchanged. No retry; native acceptance unverified.')
+            detail('Experimental health recovery: native flesh-only refill pulse, 30-second maximum, not a native regen-rate modifier. No FFYL. Actual game compatibility unverified.')
             if not health_fault() and not health_active() and auto_master.value is not True and ui.button('Start experimental health recovery (30 sec)'):
                 activate_feature('health_pulse', 1.0)
-            ui.text_wrapped('Native timed flesh experiment: one small engine-timed refill per game process. Timer cancellation/expiry unverified; stay offline, do not travel, and exit game after this test.')
+            detail('Native timed flesh experiment: one small engine-timed refill per game process. Timer cancellation/expiry unverified; stay offline, do not travel, and exit game after this test.', 'Timed recovery: stay offline, do not travel; exit after test.')
             if not _native_overtime_used and not health_fault() and not health_active() and auto_master.value is not True and ui.button('Test native timed flesh recovery (2 sec)'):
                 activate_feature('health_overtime', 1.0)
-            ui.text_wrapped('Native regeneration start/stop test: uses a constant-rate initializer and existing exact flesh or energy-shield tags; shield test requires two slow rising charge samples. Rate units and stop/expiry are unverified; share one timed attempt per process. Exit after testing.')
+            detail('Native regeneration start/stop test: uses a constant-rate initializer and existing exact flesh or energy-shield tags; shield test requires two slow rising charge samples. Rate units and stop/expiry are unverified; share one timed attempt per process. Exit after testing.', 'Timed regen: one attempt per process; exit after test.')
             if not _native_overtime_used and not health_fault() and not health_active() and auto_master.value is not True and ui.button('Test native regeneration start/stop (2 sec)'):
                 activate_feature('health_regen_native', 1.0)
             if not _native_overtime_used and not health_fault() and not health_active() and auto_master.value is not True and ui.button('Test native shield regeneration (2 sec)'):
                 activate_feature('shield_regen_native', 1.0)
-            ui.text_wrapped('Native passive regeneration rate: small additive native rate, not a refill. Manual ten-second trial or separate toggle; restore before travel. Rate units and actual healing unverified. The missing-health test uses the same increment slider, but targets a separate native rate.')
+            detail('Native passive regeneration rate: small additive native rate, not a refill. Manual ten-second trial or separate toggle; restore before travel. Rate units and actual healing unverified. The missing-health test uses the same increment slider, but targets a separate native rate.')
             rate=native_rate_selection(ui,'health')
             if not health_fault() and not health_active() and auto_master.value is not True and ui.button('Test native passive health rate (10 sec)'):
                 activate_feature('native_rate_health',rate)
@@ -755,20 +778,20 @@ def draw():
                 activate_feature('native_rate_missing_health',rate)
             changed_backend,chosen_backend=ui.checkbox(SHIELD_POOL_BACKEND.display_name+'##'+SHIELD_POOL_BACKEND.identifier,SHIELD_POOL_BACKEND.value is True)
             if changed_backend:set_auto_setting(SHIELD_POOL_BACKEND,chosen_backend)
-            ui.text_wrapped('Native shield pool backend uses the same saved recharge rate and delay sliders and toggles. Turn both off and restore before switching backend. Keep the original shield equipped.')
-            ui.text_wrapped('Native shield pool recharge tests: use the existing equipped shield rate/delay speed selections, restore other modifiers first. Separate 10-second removable rate or inverse-delay experiment, not a refill. Keep the original shield equipped. Gameplay unverified.')
+            detail('Native shield pool backend uses the same saved recharge rate and delay sliders and toggles. Turn both off and restore before switching backend. Keep the original shield equipped.', 'Restore both shield controls before switching backend.')
+            detail('Native shield pool recharge tests: use the existing equipped shield rate/delay speed selections, restore other modifiers first. Separate 10-second removable rate or inverse-delay experiment, not a refill. Keep the original shield equipped. Gameplay unverified.', 'Keep original shield equipped for pool tests.')
             for mode,key in (('shield_idle_rate','shield_regen_rate'),('shield_idle_delay','shield_regen_delay')):
                 selected=displayed_selection(_PREVIEW_BY_KEY[key])
                 if selected!=1. and not health_fault() and not health_active() and auto_master.value is not True and ui.button('Test native shield pool '+mode.removeprefix('shield_idle_')+' ('+str(selected)+'x, 10 sec)'):
                     activate_feature('native_rate_'+mode,selected)
             native_rate_selection(ui,'shieldpassive')
-            ui.text_wrapped('Passive shield rate is separate from idle recharge and refill; toggle ON with a selection above 1x. Actual rate units unverified.')
-            ui.text_wrapped('Experimental energy shield assist: adds a small pulse only after two rising charge samples; not a native recharge delay/rate multiplier.')
+            detail('Passive shield rate is separate from idle recharge and refill; toggle ON with a selection above 1x. Actual rate units unverified.')
+            detail('Experimental energy shield assist: adds a small pulse only after two rising charge samples; not a native recharge delay/rate multiplier.')
             if not health_fault() and not health_active() and auto_master.value is not True and ui.button('Start experimental shield assist (30 sec)'):
                 activate_feature('shield_pulse', 1.0)
         if 'Action skills' in panels:
-            ui.text_wrapped('Action skill assist: experimental bounded native refill, not a multiplier; excludes charge and auxiliary skills.')
-            ui.text_wrapped('Native resource rates: selectable cooldown regeneration speed or inverse duration consumption (above 1x). Manual 10-second trials or individual toggle; choose native OR matching refill assist. Saved rate edits restore and verify the old modifier before applying the new rate; unsupported changes stop the lane. Restore before skill changes. Named Contagion main cooldown also has a distinct native resource route; Executable auxiliary is read-only. Exact ordinary ForgeSkill main cooldown is supported experimentally.')
+            detail('Action skill assist: experimental bounded native refill, not a multiplier; excludes charge and auxiliary skills.')
+            detail('Native resource rates: selectable cooldown regeneration speed or inverse duration consumption (above 1x). Manual 10-second trials or individual toggle; choose native OR matching refill assist. Saved rate edits restore and verify the old modifier before applying the new rate; unsupported changes stop the lane. Restore before skill changes. Named Contagion main cooldown also has a distinct native resource route; Executable auxiliary is read-only. Exact ordinary ForgeSkill main cooldown is supported experimentally.', 'Choose native rate OR refill; restore before skill changes.')
             for mode in ('cooldown','duration'):
                 rate=native_rate_selection(ui,mode)
                 if rate>1. and not health_fault() and not health_active() and auto_master.value is not True and ui.button('Test native skill '+mode+' rate (10 sec)'):
@@ -776,14 +799,14 @@ def draw():
                 if not health_fault() and not health_active() and auto_master.value is not True and ui.button('Start experimental skill '+mode+' assist (30 sec)'):
                     activate_feature('skill_'+mode, 1.0)
     if _category == 8:
-        ui.text_wrapped('Change the Open Custom Menu key in the SDK console Keybinds section. Default: F8.')
+        detail('Change the Open Custom Menu key in the SDK console Keybinds section. Default: F8.')
         ui.text('Current hotkey: ' + str(open_key.key or 'Unbound'))
     options = focused_options(ui, _category, compact, [o for o in options if o.identifier not in ('auto_reload','auto_loot')])
     for o in options:
         if o.identifier == 'auto_ammo':
             draw_feature_toggle(ui,AMMO_AUTO)
-            ui.text(_automation_status.get('vacuum','Waiting') if feature_enabled(AMMO_AUTO) else 'Off')
-            ui.text_wrapped('Collect existing nearby ammo only when the exact reserve is below maximum. Uses the saved Loot Vacuum radius and shared pickup scan. Native contact pickup unverified.')
+            menu_status_line(ui, _automation_status.get('vacuum','Waiting') if feature_enabled(AMMO_AUTO) else 'Off')
+            detail('Collect existing nearby ammo only when the exact reserve is below maximum. Uses the saved Loot Vacuum radius and shared pickup scan. Native contact pickup unverified.')
             continue
         value = displayed_selection(o)
         label = o.display_name + '##' + o.identifier
@@ -813,50 +836,52 @@ def draw():
             if o.identifier == 'reload':
                 edited_event, event = ui.checkbox(RELOAD_EVENT.display_name+'##'+RELOAD_EVENT.identifier, RELOAD_EVENT.value is True)
                 if edited_event: set_auto_setting(RELOAD_EVENT,event)
-                if RELOAD_EVENT.value is True: ui.text_wrapped('Experimental reload request timing; automatic reload lane must be off.')
-            ui.text(persistent_feature_status(o.identifier) if feature_enabled(AUTO_OPTIONS[o.identifier]) else ('Off / restoring' if _controller is not None and o.identifier in _controller.records else 'Off'))
+                if RELOAD_EVENT.value is True: detail('Experimental reload request timing; automatic reload lane must be off.', 'Reload timing: automatic reload must be OFF.')
+            menu_status_line(ui, persistent_feature_status(o.identifier) if feature_enabled(AUTO_OPTIONS[o.identifier]) else ('Off / restoring' if _controller is not None and o.identifier in _controller.records else 'Off'))
         # Keep manual experiments next to their selection, not below all sliders.
         selected = o
         key = o.identifier
         if key in ('progress_mission_xp','progress_eridium'):
-            ui.text_wrapped('Experimental contract reward calculation only; can affect displayed amounts without changing actual awards. Other XP and currency sources unchanged. Use a backup character.')
+            detail('Experimental contract reward calculation only; can affect displayed amounts without changing actual awards. Other XP and currency sources unchanged. Use a backup character.', 'Calculation only; actual awards unverified. Backup character.')
             if displayed_selection(o)>1. and not health_fault() and not health_active() and auto_master.value is not True and ui.button('Test contract '+('XP' if key=='progress_mission_xp' else 'Eridium')+' calculation (30 sec)'):
                 activate_feature('contract_reward_xp' if key=='progress_mission_xp' else 'contract_reward_eridium',displayed_selection(o))
         if key in ('progress_mission_xp','progress_eridium') and not compact and displayed_selection(o)>1. and not health_fault() and not health_active() and auto_master.value is not True:
-            ui.text_wrapped('Experimental main/side/micro mission table calculation; may change previews only, actual earned award unverified.')
+            detail('Experimental main/side/micro mission table calculation; may change previews only, actual earned award unverified.', 'Preview may change; earned award unverified.')
             if ui.button('Test mission table '+('XP' if key=='progress_mission_xp' else 'Eridium')+' (30 sec)'):
                 activate_feature('mission_table_xp' if key=='progress_mission_xp' else 'mission_table_eridium',displayed_selection(o))
         if key=='progress_eridium' and displayed_selection(o)>1. and not health_fault() and not health_active() and isolated_trial_button(ui, 'Test native Eridium pickup calculation (30 sec)'):
             activate_feature(ERIDIUM_OVERLAP_KEY,displayed_selection(o))
         if key=='progress_eridium' and not compact and displayed_selection(o)>1. and not health_fault() and not health_active() and auto_master.value is not True:
-            ui.text_wrapped('Separate local difficulty Eridium column trial; natural Eridium pickup only. Native payout unverified.')
+            detail('Separate local difficulty Eridium column trial; natural Eridium pickup only. Native payout unverified.')
             if ui.button('Test difficulty Eridium pickup (30 sec)'):
                 activate_feature(DIFFICULTY_ERIDIUM_KEY,displayed_selection(o))
         if key in REWARD_KEYS:
             if key=='progress_money':
                 scales=(displayed_selection(o),displayed_selection(_PREVIEW_BY_KEY['progress_eridium']))
                 if max(scales)>1. and not health_fault() and not health_active() and auto_master.value is not True:
-                    ui.text_wrapped('Independent natural pickup calculation: exact cash and Eridium single stacks only; uses both existing selections. Actual payout and isolation unverified.')
+                    detail('Independent natural pickup calculation: exact cash and Eridium single stacks only; uses both existing selections. Actual payout and isolation unverified.')
                     if ui.button('Test independent cash and Eridium pickups (30 sec)'):
                         activate_feature(INDEPENDENT_CURRENCY_KEY,scales)
                 combined=(displayed_selection(_PREVIEW_BY_KEY['progress_enemy_xp']),*scales,max(1.,displayed_selection(_PREVIEW_BY_KEY['drops'])))
                 if sum((combined[0]>1.,max(scales)>1.,combined[3]>1.))>=2 and not health_fault() and not health_active() and auto_master.value is not True:
-                    ui.text_wrapped('Combined enemy XP, selected cash/Eridium and enemy drop probability; at least two lanes, original session only. Other gameplay controls off; actual payouts unverified.')
+                    detail('Combined enemy XP, selected cash/Eridium and enemy drop probability; at least two lanes, original session only. Other gameplay controls off; actual payouts unverified.')
                     if ui.button('Arm combined reward session (10 min)'):
                         activate_feature(REWARD_SESSION_KEY,combined)
                 flag=NATIVE_AUTO_OPTIONS['native_rate_cash']
                 draw_feature_toggle(ui,flag)
-                ui.text(_automation_status.get('native_rate_cash','Waiting for eligible session') if feature_enabled(flag) else 'Off / restoring' if 'native_rate_cash' in _automation_leases else 'Off')
-                ui.text_wrapped('Continuous pickup cash requires native formula agreement. Decoded Eridium pickup data also references the cash formula; currency isolation is unverified. Cash can coexist with actor gun or paired category damage after cash is active. Changing cash restores dependent damage first; toggle it off/on to rearm after cash settles. Actual awards unverified.')
+                menu_status_line(ui, _automation_status.get('native_rate_cash','Waiting for eligible session') if feature_enabled(flag) else 'Off / restoring' if 'native_rate_cash' in _automation_leases else 'Off')
+                detail('Continuous pickup cash requires native formula agreement. Decoded Eridium pickup data also references the cash formula; currency isolation is unverified. Cash can coexist with actor gun or paired category damage after cash is active. Changing cash restores dependent damage first; toggle it off/on to rearm after cash settles. Actual awards unverified.', 'Cash/Eridium isolation unverified. Enable cash first; rearm dependent damage.')
             if key == FAILED_XP_KEY:
-                ui.text_wrapped('Previous XP attribute transaction disabled. New experimental kill-event calculation only; actual XP gain unverified.')
+                if not health_fault() and not health_active() and isolated_trial_button(ui, 'Observe one earned XP event (read-only)'):
+                    activate_feature(XP_OBSERVE_KEY,1.)
+                detail('Previous XP attribute transaction disabled. New experimental kill-event calculation only; actual XP gain unverified.', 'Earned XP unverified; previous transaction disabled.')
                 if displayed_selection(o)>1. and not health_fault() and not health_active() and isolated_trial_button(ui, 'Test native kill-event XP (30 sec)'):
                     activate_feature(KILL_XP_EVENT_KEY,displayed_selection(o))
                 if not compact and displayed_selection(o)>1. and not health_fault() and not health_active() and auto_master.value is not True:
-                    ui.text_wrapped('Alternative difficulty-column XP calculation: requires matching native effective XP readback; actual earned XP and raw bonus convention unverified.')
+                    detail('Alternative difficulty-column XP calculation: requires matching native effective XP readback; actual earned XP and raw bonus convention unverified.')
                     if ui.button('Test difficulty-table XP (30 sec)'):
                         activate_feature(DIFFICULTY_XP_EVENT_KEY,displayed_selection(o))
-                    ui.text_wrapped('Separate base enemy XP calculation, only during your native kill award; actual earned XP unverified.')
+                    detail('Separate base enemy XP calculation, only during your native kill award; actual earned XP unverified.')
                     if ui.button('Test base enemy XP (30 sec)'):
                         activate_feature(ENEMY_BASE_XP_EVENT_KEY,displayed_selection(o))
                 continue
@@ -864,7 +889,7 @@ def draw():
                 activate_feature(key, displayed_selection(selected))
             continue
         if key=='drops':
-            ui.text_wrapped('Experimental dedicated and ordinary enemy gear pool probabilities. Natural local enemy loot only; actual drops unverified.')
+            detail('Experimental dedicated and ordinary enemy gear pool probabilities. Natural local enemy loot only; actual drops unverified.', 'Drop probability tests, not quantity. Unverified.')
             if displayed_selection(o)>1. and not health_fault() and not health_active() and isolated_trial_button(ui, 'Test combined enemy drop rate (30 sec)'):
                 activate_feature(COMBINED_DROP_KEY,displayed_selection(o))
             if displayed_selection(o)>1. and not health_fault() and not health_active() and auto_master.value is not True and ui.button('Test dedicated drop rate (30 sec)'):
@@ -873,14 +898,14 @@ def draw():
                 activate_feature(WORLD_DROP_KEY,displayed_selection(o))
             continue
         if key=='overall_loot_luck':
-            ui.text_wrapped('Experimental gear luck category only; not guaranteed drop rate or every luck category.')
+            detail('Experimental gear luck category only; not guaranteed drop rate or every luck category.', 'Gear luck only; not guaranteed drops.')
             flag=NATIVE_AUTO_OPTIONS['native_rate_gear_luck']
             draw_feature_toggle(ui,flag)
-            ui.text(_automation_status.get('native_rate_gear_luck','Waiting for eligible session') if feature_enabled(flag) else 'Off / restoring' if 'native_rate_gear_luck' in _automation_leases else 'Off')
+            menu_status_line(ui, _automation_status.get('native_rate_gear_luck','Waiting for eligible session') if feature_enabled(flag) else 'Off / restoring' if 'native_rate_gear_luck' in _automation_leases else 'Off')
             if displayed_selection(o)>1. and not health_fault() and not health_active() and auto_master.value is not True and ui.button('Test native gear luck (30 sec)'):
                 activate_feature('native_rate_gear_luck',displayed_selection(o))
             if not compact and _additional_luck_choices:
-                ui.text_wrapped('Additional observed luck categories: choose one using this same slider. An exact live attribute resolver must agree before any modifier is applied; not every category has a supported consumer.')
+                detail('Additional observed luck categories: choose one using this same slider. An exact live attribute resolver must agree before any modifier is applied; not every category has a supported consumer.')
                 if displayed_selection(o)>1. and not health_fault() and not health_active() and auto_master.value is not True:
                     for category in _additional_luck_choices[:12]:
                         if ui.button('Test '+category+' (30 sec)##luck_'+category):
@@ -894,66 +919,66 @@ def draw():
             activate_feature(RELOAD_TRIAL_KEY,displayed_selection(o))
         if key == 'fire_rate' and displayed_selection(o)!=1. and not health_fault() and not health_active() and auto_master.value is not True and ui.button('Test removable native fire rate (30 sec)'):
             activate_feature(FIRE_RATE_TRIAL_KEY,displayed_selection(o))
-        if key == 'fire_rate':
-            ui.text_wrapped('Weapon charge speed: uses the Fire Rate selection; separate isolated test for an idle charge weapon.')
-        if key == 'fire_rate' and displayed_selection(o)!=1. and not health_fault() and not health_active() and isolated_trial_button(ui, 'Test native weapon charge speed (30 sec)'):
+        if key == 'weapon_charge_speed':
+            detail('Charge speed: separate persistent equipped duration or isolated removable native modifier; restore before switching paths. Actual charge timing unverified.', 'Restore before switching charge-speed methods.')
+        if key == 'weapon_charge_speed' and displayed_selection(o)!=1. and not health_fault() and not health_active() and isolated_trial_button(ui, 'Test native weapon charge speed (30 sec)'):
             activate_feature(CHARGE_TRIAL_KEY,displayed_selection(o))
         if key == 'damage':
             changed_backend,chosen_backend=ui.checkbox(GUN_ACTOR_BACKEND.display_name+'##'+GUN_ACTOR_BACKEND.identifier,GUN_ACTOR_BACKEND.value is True)
             if changed_backend:set_auto_setting(GUN_ACTOR_BACKEND,chosen_backend)
-            ui.text_wrapped('Actor backend uses the existing Damage slider and toggle; turn damage OFF and restore before switching. All five gun-family formulas and the additive expression must agree. If using native cash, enable cash first. Cash changes restore actor gun before cash; toggle Damage off/on after cash settles. Linked companion effects possible. Actual hits unverified.')
-            ui.text_wrapped('Experimental gun damage; equipped field backend by default. Apply while idle; 1x restores. Actual hit effects unverified.')
+            detail('Actor backend uses the existing Damage slider and toggle; turn damage OFF and restore before switching. All five gun-family formulas and the additive expression must agree. If using native cash, enable cash first. Cash changes restore actor gun before cash; toggle Damage off/on after cash settles. Linked companion effects possible. Actual hits unverified.', 'Disable damage and restore before switching backend.')
+            detail('Experimental gun damage; equipped field backend by default. Apply while idle; 1x restores. Actual hit effects unverified.', 'Apply while idle; 1x restores.')
             if displayed_selection(o)!=1. and not health_fault() and not health_active() and auto_master.value is not True and ui.button('Test native gun damage (30 sec)'):
                 activate_feature(GUN_TRIAL_KEY,displayed_selection(o))
             if not compact and displayed_selection(o)!=1. and not health_fault() and not health_active() and auto_master.value is not True:
-                ui.text_wrapped('Separate local gadget and action-skill damage entries use this Damage selection; one isolated test at a time. Entry scale is not necessarily final hit scale. Linked effects and native hits unverified.')
+                detail('Separate local gadget and action-skill damage entries use this Damage selection; one isolated test at a time. Entry scale is not necessarily final hit scale. Linked effects and native hits unverified.')
                 for damage_mode,label in (('native_gadget_damage','Test native gadget damage (30 sec)'),('native_action_skill_damage','Test native action skill damage (30 sec)')):
                     if ui.button(label):activate_feature(damage_mode,displayed_selection(o))
             category_flag=NATIVE_AUTO_OPTIONS['native_rate_categories']
             draw_feature_toggle(ui,category_flag)
             changed_passive,chosen_passive=ui.checkbox(PASSIVE_CATEGORY.display_name+'##'+PASSIVE_CATEGORY.identifier,PASSIVE_CATEGORY.value is True)
             if changed_passive:set_auto_setting(PASSIVE_CATEGORY,chosen_passive)
-            ui.text(_automation_status.get('native_rate_categories','Waiting') if feature_enabled(category_flag) else 'Off / restoring' if 'native_rate_categories' in _automation_leases else 'Off')
+            menu_status_line(ui, _automation_status.get('native_rate_categories','Waiting') if feature_enabled(category_flag) else 'Off / restoring' if 'native_rate_categories' in _automation_leases else 'Off')
             category_lease=_automation_leases.get('native_rate_categories')
             if category_lease is not None and getattr(category_lease,'phase',None)=='active' and getattr(category_lease,'include_passive',False):
                 ui.text('Passive skill: active (gameplay unverified)' if any(c.mode=='native_passive_skill_damage' for c in category_lease.children) else 'Passive skill: unavailable; original pair active')
-            ui.text_wrapped('Continuous gadget and action-skill damage uses the existing Damage selection. Both entries must agree; optional passive-skill scope requires all five native expressions and otherwise falls back to the original pair. Change passive scope only with category damage off and restored. Enable native cash first if desired; cash transitions restore these entries before cash. If actor gun or melee are also selected, the group coordinates all selected entries; melee keeps its independent slider. Equipped gun field damage is separate. After a membership or scale edit, turn category damage off and back on after restoration. Actual damage unverified.')
+            detail('Continuous gadget and action-skill damage uses the existing Damage selection. Both entries must agree; optional passive-skill scope requires all five native expressions and otherwise falls back to the original pair. Change passive scope only with category damage off and restored. Enable native cash first if desired; cash transitions restore these entries before cash. If actor gun or melee are also selected, the group coordinates all selected entries; melee keeps its independent slider. Equipped gun field damage is separate. After a membership or scale edit, turn category damage off and back on after restoration. Actual damage unverified.', 'Restore category damage before changing passive scope; rearm after edits.')
             melee=native_rate_selection(ui,'melee')
             if melee!=1. and not health_fault() and not health_active() and auto_master.value is not True and ui.button('Test native melee attack damage (30 sec)'):
                 activate_feature(MELEE_TRIAL_KEY,melee)
-            ui.text_wrapped('Independent melee attack damage; enable category damage to combine it with native cash and actor gun. Without category damage, the standalone melee lane remains exclusive with native cash and actor gun. Equipped-field gun damage can remain active. 1x restores; toggle to rearm after a transition. Actual melee hits unverified.')
+            detail('Independent melee attack damage; enable category damage to combine it with native cash and actor gun. Without category damage, the standalone melee lane remains exclusive with native cash and actor gun. Equipped-field gun damage can remain active. 1x restores; toggle to rearm after a transition. Actual melee hits unverified.')
         if key == 'weapon_status_damage':
-            ui.text_wrapped('Experimental equipped gun status-effect DPS field only; does not force status effects or change their chance or duration. Existing positive field required; follows supported idle guns. 1x restores.')
+            detail('Experimental equipped gun status-effect DPS field only; does not force status effects or change their chance or duration. Existing positive field required; follows supported idle guns. 1x restores.')
         if key in ('fire_damage', 'shock_damage', 'corrosive_damage', 'cryo_damage', 'radiation_damage'):
-            ui.text_wrapped('Experimental elemental modifier; actual hit damage unverified. 1x restores.')
+            detail('Experimental elemental modifier; actual hit damage unverified. 1x restores.')
         if key == 'gravity':
-            ui.text_wrapped('EXPERIMENTAL: lower gravity can increase jump height and airborne time. Not a direct jump-height multiplier. Test on a backup character; restore while grounded.')
+            detail('EXPERIMENTAL: lower gravity can increase jump height and airborne time. Not a direct jump-height multiplier. Test on a backup character; restore while grounded.', 'Backup character; restore gravity while grounded.')
         if key == 'sprint':
-            ui.text_wrapped('Experimental sprint-only floor. Restore combined ground speed first. Manual activation only; not an exact speed multiplier.')
+            detail('Experimental sprint-only floor. Restore combined ground speed first. Manual activation only; not an exact speed multiplier.', 'Restore combined ground speed first.')
             if auto_master.value is True:
                 ui.text('Restore All before using this isolated sprint test.')
                 continue
         if key in CAPACITY_KEYS:
-            ui.text_wrapped('EXPERIMENTAL: absolute slots, 1 restores original. Use a backup character; do not fill beyond original capacity. Restore before SDU purchase, travel or exit.')
+            detail('EXPERIMENTAL: absolute slots, 1 restores original. Use a backup character; do not fill beyond original capacity. Restore before SDU purchase, travel or exit.', 'Backup character; never exceed original slots; restore before SDU, travel or exit.')
         if key == 'overshield_duration':
-            ui.text_wrapped('Existing positive duration and base required. Does not grant overshield or passively heal. Native timing unverified.')
+            detail('Existing positive duration and base required. Does not grant overshield or passively heal. Native timing unverified.')
         if key == 'lifesteal_fraction':
-            ui.text_wrapped('Requires existing positive life-steal and unchanged rate/cap. Not passive healing. Restore the life-steal rate control first.')
+            detail('Requires existing positive life-steal and unchanged rate/cap. Not passive healing. Restore the life-steal rate control first.', 'Restore the other life-steal control first.')
         if key == 'critical_chance':
-            ui.text_wrapped('Adds up to 20 percentage points to the local default critical chance field, capped at 75% total field value. Zero bonus restores. Actual chance unverified; no forced crits.')
+            detail('Adds up to 20 percentage points to the local default critical chance field, capped at 75% total field value. Zero bonus restores. Actual chance unverified; no forced crits.', 'Chance field only; zero bonus restores.')
         if key == 'melee_cooldown':
-            ui.text_wrapped('Melee cooldown only; no attack, animation speed or damage change. Activate and restore between attacks. Restore other modifiers first.')
+            detail('Melee cooldown only; no attack, animation speed or damage change. Activate and restore between attacks. Restore other modifiers first.', 'Activate/restore between attacks; restore other modifiers first.')
         if key == 'splash_radius':
-            ui.text_wrapped('Splash radius only; may change area coverage, not damage magnitude. Restore other modifiers first. Actual effect unverified.')
+            detail('Splash radius only; may change area coverage, not damage magnitude. Restore other modifiers first. Actual effect unverified.', 'Coverage only; restore other modifiers first.')
         if key == 'splash_damage':
-            ui.text_wrapped('Splash damage only; not radius size, direct-hit damage or a guaranteed multiplier. Restore other modifiers first.')
+            detail('Splash damage only; not radius size, direct-hit damage or a guaranteed multiplier. Restore other modifiers first.', 'Splash only; restore other modifiers first.')
         if key in MANUAL_ONLY - {'sprint'}:
-            ui.text_wrapped('Experimental local instance control; gameplay effect unverified. Restore before switching gear or travel.' if key == 'critical_chance' else 'Experimental local instance control; gameplay effect unverified. 1x restores. Restore before switching gear or travel.')
+            detail('Experimental local instance control; gameplay effect unverified. Restore before switching gear or travel.' if key == 'critical_chance' else 'Experimental local instance control; gameplay effect unverified. 1x restores. Restore before switching gear or travel.')
             if auto_master.value is True:
                 ui.text('Restore All before using this isolated experiment.')
                 continue
         if key in ('damage_taken', 'repair_cooldown', 'fire_damage', 'shock_damage', 'corrosive_damage', 'cryo_damage', 'radiation_damage'):
-            ui.text_wrapped('EXPERIMENTAL: gameplay effect unverified. Test separately on a backup character.')
+            detail('EXPERIMENTAL: gameplay effect unverified. Test separately on a backup character.', 'Test separately on a backup character.')
         if key in ('repair_cooldown', 'damage_taken'):
             ui.text_wrapped('1x restores baseline. ' + ('Lower duration is faster.' if key == 'repair_cooldown' else 'Lower means less damage taken.'))
         if key in AUTO_OPTIONS:
@@ -964,7 +989,8 @@ def draw():
     if ui.button('Close menu'):
         close_menu()
         return
-    ui.text_wrapped(_status)
+    if _show_menu_details or _status != 'No unapplied changes.':
+        ui.text_wrapped(_status)
 
 
 def toggle_menu(_option=None):
@@ -1609,21 +1635,29 @@ def make_contract_reward(kind, selection):
     if health_fault() or health_active() or _automation_leases or (_controller is not None and (_controller.records or _controller.fault)):
         raise ValueError('restore existing features before contract reward calculation trial')
     sdk=sys.modules['unrealsdk'];u=sdk.unreal;hooks=sdk.hooks
-    defs=[d for d in sdk.find_all('ScriptStruct',exact=False) if d._path_name()==(WORLD_TABLE_TYPE if kind in ('WorldDrop','CombinedDrop') else DEF)]
-    if len(defs)!=1:raise ValueError('native reward definition struct unavailable')
-    fs=[f for f in sdk.find_all('Function',exact=False) if str(f.Name) in GETTERS or (kind in ('KillXP','DifficultyXP','EnemyBaseXP') and str(f.Name)=='AwardKillExperienceToParty') or (kind in ('DedicatedDrop','WorldDrop','CombinedDrop') and str(f.Name)=='DropLoot') or (kind in ('WorldDrop','CombinedDrop') and str(f.Name) in (WORLD_GET.rsplit(':',1)[1],WORLD_READ.rsplit(':',1)[1],WORLD_MAKE.rsplit(':',1)[1])) or (kind in ('EridiumOverlap','IndependentCurrency','DifficultyEridium') and str(f.Name)=='OnActorOverlap')]
-    if kind=='CombinedDrop':
-        attrs=[d for d in sdk.find_all('ScriptStruct',exact=False) if d._path_name()==DEF]
-        if len(attrs)!=1:raise ValueError('native attribute definition struct unavailable')
-        binding=CombinedDropBinding(DedicatedDropBinding(fs,u.FGbxDefPtr,attrs[0]),WorldDropBinding(fs,u.FGbxDefPtr,defs[0],u.WrappedStruct))
+    if kind=='ObserveXP':
+        from .native_xp_host import KillXPObservation
+        if selection!=1.:raise ValueError('read-only XP observation requires 1x')
+        fs=[f for f in sdk.find_all('Function',exact=False) if str(f.Name)=='AwardKillExperienceToParty']
         session=bound_session(sdk)
-    else: binding=WorldDropBinding(fs,u.FGbxDefPtr,defs[0],u.WrappedStruct) if kind=='WorldDrop' else DedicatedDropBinding(fs,u.FGbxDefPtr,defs[0]) if kind=='DedicatedDrop' else EnemyBaseXPBinding(fs,u.FGbxDefPtr,defs[0],u.FGameDataHandle) if kind=='EnemyBaseXP' else MissionTableBinding(fs,u.FGbxDefPtr,defs[0],u.FGameDataHandle) if kind in ('MissionExperience','MissionEridium') else ({'KillXP':KillXPBinding,'DifficultyXP':DifficultyXPBinding,'EridiumOverlap':EridiumOverlapBinding,'DifficultyEridium':DifficultyEridiumBinding,'IndependentCurrency':EridiumOverlapBinding}.get(kind,ContractBinding))(fs,u.FGbxDefPtr,defs[0]);session=bound_session(sdk)
+    else:
+        defs=[d for d in sdk.find_all('ScriptStruct',exact=False) if d._path_name()==(WORLD_TABLE_TYPE if kind in ('WorldDrop','CombinedDrop') else DEF)]
+        if len(defs)!=1:raise ValueError('native reward definition struct unavailable')
+        fs=[f for f in sdk.find_all('Function',exact=False) if str(f.Name) in GETTERS or (kind in ('KillXP','DifficultyXP','EnemyBaseXP') and str(f.Name)=='AwardKillExperienceToParty') or (kind in ('DedicatedDrop','WorldDrop','CombinedDrop') and str(f.Name)=='DropLoot') or (kind in ('WorldDrop','CombinedDrop') and str(f.Name) in (WORLD_GET.rsplit(':',1)[1],WORLD_READ.rsplit(':',1)[1],WORLD_MAKE.rsplit(':',1)[1])) or (kind in ('EridiumOverlap','IndependentCurrency','DifficultyEridium') and str(f.Name)=='OnActorOverlap')]
+        if kind=='CombinedDrop':
+            attrs=[d for d in sdk.find_all('ScriptStruct',exact=False) if d._path_name()==DEF]
+            if len(attrs)!=1:raise ValueError('native attribute definition struct unavailable')
+            binding=CombinedDropBinding(DedicatedDropBinding(fs,u.FGbxDefPtr,attrs[0]),WorldDropBinding(fs,u.FGbxDefPtr,defs[0],u.WrappedStruct))
+            session=bound_session(sdk)
+        else: binding=WorldDropBinding(fs,u.FGbxDefPtr,defs[0],u.WrappedStruct) if kind=='WorldDrop' else DedicatedDropBinding(fs,u.FGbxDefPtr,defs[0]) if kind=='DedicatedDrop' else EnemyBaseXPBinding(fs,u.FGbxDefPtr,defs[0],u.FGameDataHandle) if kind=='EnemyBaseXP' else MissionTableBinding(fs,u.FGbxDefPtr,defs[0],u.FGameDataHandle) if kind in ('MissionExperience','MissionEridium') else ({'KillXP':KillXPBinding,'DifficultyXP':DifficultyXPBinding,'EridiumOverlap':EridiumOverlapBinding,'DifficultyEridium':DifficultyEridiumBinding,'IndependentCurrency':EridiumOverlapBinding}.get(kind,ContractBinding))(fs,u.FGbxDefPtr,defs[0]);session=bound_session(sdk)
     def permitted():
         return (mod.is_enabled is True and _offline_confirmed and auto_master.value is not True and not _auto_owned
                 and not _automation_leases and not conflicting_mods() and _monitor_registered
                 and not (_controller is not None and (_controller.records or _controller.fault))
                 and _monitor_thread==threading.get_ident() and time.monotonic()-_monitor_seen<=2.
                 and hooks.has_hook(_MONITOR_PATH,hooks.Type.POST_UNCONDITIONAL,_MONITOR_ID) is True)
+    if kind=='ObserveXP':
+        return KillXPObservation(fs,hooks,lambda:current_session(session),u.WeakPointer,time.monotonic,threading.get_ident,report_live,permitted)
     args=(selection,binding,hooks,lambda:current_session(session),u.WeakPointer,time.monotonic,threading.get_ident,report_live,permitted)
     return CombinedDropTrial(*args) if kind=='CombinedDrop' else WorldDropTrial(*args) if kind=='WorldDrop' else DedicatedDropTrial(*args) if kind=='DedicatedDrop' else KillXPTrial(*args) if kind=='KillXP' else DifficultyXPTrial(*args) if kind=='DifficultyXP' else EnemyBaseXPTrial(*args) if kind=='EnemyBaseXP' else DifficultyEridiumTrial(*args) if kind=='DifficultyEridium' else EridiumOverlapTrial(*args) if kind=='EridiumOverlap' else IndependentCurrencyTrial(*args) if kind=='IndependentCurrency' else MissionTableTrial(kind.removeprefix('Mission'),*args) if kind in ('MissionExperience','MissionEridium') else ContractRewardTrial(kind,*args)
 
@@ -1682,6 +1716,22 @@ def make_native_resource_rate(mode,selection,*,persistent=False,luck_category=No
             from .shield_rates import bind as bind_shield
             shield_getter=bind_shield(functions,loot_bound)
     elif mode!=LUCK_MODE:
+        # Only absence of a component-reference getter admits the alternate
+        # ordinary named route. Never switch after a full binding or a live
+        # readback fails; the alternate route validates its own distinct APIs.
+        if mode=='cooldown':
+            from .skill_pulse import PATH as POOL_PATH, ACTION, bind_external_cooldown
+            from .native_resource_rates import direct_named_cooldown
+            component_paths={POOL_PATH+n for n in ('GetCurrentPercentage','GetCurrentValue','GetMaxValue')} | {ACTION+'GetCooldownAsPercentInternal'}
+            observed=[f._path_name() for f in functions]
+            if any(observed.count(p)==0 for p in component_paths) and all(observed.count(p)<=1 for p in component_paths):
+                direct=bind_direct_cooldown(functions,loot_bound,read_only=True)
+                external=bind_external_cooldown(functions,loot_bound)
+                actual_mode,resolve=direct_named_cooldown(binding,context,u.FGameDataHandle,u.WrappedInlineStruct,
+                    lambda:sdk.find_all('GbxSkill',exact=True),getattr(getattr(u,'ZSoftObjectProperty',None),'_get_identifier_from_array',None),direct,external)
+                trial=NativeRateTrial(actual_mode,binding,resolve,u.WeakPointer,time.monotonic,threading.get_ident,report_live,permitted,
+                    lambda key:original_pool_identity(actual_mode,key),selection=selection,continuous=persistent)
+                return trial
         ref,api=bind(functions,loot_bound,read_only=True)
         adaptive=bind_action_percent(functions,loot_bound,mode,ref)
         direct=None
@@ -2022,7 +2072,7 @@ def activate_feature(key, selection):
             raise ValueError('fault latched; exit game')
         if health_active():
             raise ValueError('stop isolated health recovery first')
-        if key in REWARD_KEYS | CONTRACT_KEYS.keys() | {REWARD_SESSION_KEY,COMBINED_DROP_KEY,WORLD_DROP_KEY,DEDICATED_DROP_KEY,KILL_XP_EVENT_KEY,DIFFICULTY_XP_EVENT_KEY,ENEMY_BASE_XP_EVENT_KEY,ERIDIUM_OVERLAP_KEY,DIFFICULTY_ERIDIUM_KEY,INDEPENDENT_CURRENCY_KEY,ADDITIONAL_LUCK_KEY} | CATEGORY_DAMAGE_KEYS | {MELEE_TRIAL_KEY,GUN_TRIAL_KEY,RELOAD_TRIAL_KEY,FIRE_RATE_TRIAL_KEY,CHARGE_TRIAL_KEY,'native_rate_gear_luck','native_rate_health','native_rate_cooldown','native_rate_duration','native_rate_missing_health','native_rate_shield_idle_rate','native_rate_shield_idle_delay','health_pulse','health_overtime','health_regen_native','shield_regen_native','shield_pulse','skill_cooldown','skill_duration','repair_assist','repair_assist_continuous','reload_assist','reload_continuous','loot_vacuum','loot_vacuum_continuous'} and _controller is not None and _controller.records:
+        if key in REWARD_KEYS | CONTRACT_KEYS.keys() | {REWARD_SESSION_KEY,COMBINED_DROP_KEY,WORLD_DROP_KEY,DEDICATED_DROP_KEY,KILL_XP_EVENT_KEY,XP_OBSERVE_KEY,DIFFICULTY_XP_EVENT_KEY,ENEMY_BASE_XP_EVENT_KEY,ERIDIUM_OVERLAP_KEY,DIFFICULTY_ERIDIUM_KEY,INDEPENDENT_CURRENCY_KEY,ADDITIONAL_LUCK_KEY} | CATEGORY_DAMAGE_KEYS | {MELEE_TRIAL_KEY,GUN_TRIAL_KEY,RELOAD_TRIAL_KEY,FIRE_RATE_TRIAL_KEY,CHARGE_TRIAL_KEY,'native_rate_gear_luck','native_rate_health','native_rate_cooldown','native_rate_duration','native_rate_missing_health','native_rate_shield_idle_rate','native_rate_shield_idle_delay','health_pulse','health_overtime','health_regen_native','shield_regen_native','shield_pulse','skill_cooldown','skill_duration','repair_assist','repair_assist_continuous','reload_assist','reload_continuous','loot_vacuum','loot_vacuum_continuous'} and _controller is not None and _controller.records:
             raise ValueError('restore active modifiers before isolated health recovery')
         if not mod.is_enabled:
             raise ValueError('mod disabled')
@@ -2074,6 +2124,10 @@ def execute_activation(key, selection):
         return
     if key == DIFFICULTY_XP_EVENT_KEY:
         begin_contract_reward('DifficultyXP',selection)
+        return
+    if key == XP_OBSERVE_KEY:
+        if selection != 1.:raise ValueError('read-only XP observation requires 1x')
+        begin_contract_reward('ObserveXP',selection)
         return
     if key == KILL_XP_EVENT_KEY:
         begin_contract_reward('KillXP',selection)
@@ -3245,7 +3299,7 @@ def make_automation_lane(kind, session):
             lease=_automation_leases.get(kind)
             if adaptive_mode and lease is not None and lease.rate!=normalize(SKILL_RATES[kind],SKILL_RATES[kind].value):
                 raise ValueError('adaptive rate changed during callback')
-        if AUTOMATION_OPTIONS[kind].value is not True or not automation_permitted():
+        if not (vacuum_requested() if kind == 'vacuum' else AUTOMATION_OPTIONS[kind].value is True) or not automation_permitted():
             raise ValueError('persistent automation permission ended')
         conflict = recovery_conflict(kind)
         if conflict:

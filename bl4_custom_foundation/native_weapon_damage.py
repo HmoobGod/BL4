@@ -1,7 +1,7 @@
 """Opt-in native removable weapon Damage modifier; never invokes an attack."""
 from .native_resource_rates import NativeRateTrial, WEAPON_MODE, WEAPON_FIRE, FIRE_RATE_MODE, RELOAD_MODE, WEAPON_RELOAD, CHARGE_MODE, WEAPON_CHARGE, EligibilityLost, close
 from .gameplay_fields import identity
-from .weapon_rates import capture, resolve, mode, is_fire, nested, prop, CHARGE_KEY
+from .weapon_rates import capture, resolve, mode, is_fire, nested, prop, CHARGE_KEY, weapon_state_name
 
 
 class WeaponDamageTrial(NativeRateTrial):
@@ -17,7 +17,7 @@ class WeaponDamageTrial(NativeRateTrial):
         objs,key,d=super().dispatch_target(cleanup,restore_verify)
         if self.phase=='armed' and not cleanup and not restore_verify:
             fields,eligible=resolve(objs[1],self.resolve.weapon_scope)
-            if (not eligible or not close(fields[0][3],self.baseline) or str(objs[3].CurrentState)!='Active'):
+            if (not eligible or not close(fields[0][3],self.baseline) or weapon_state_name(objs[3].CurrentState)!='Active'):
                 raise ValueError('armed original weapon baseline or idle state changed')
         return objs,key,d
 
@@ -66,7 +66,7 @@ def local_resolver(binding,context,weak,trial_mode=WEAPON_MODE):
         if not cleanup and (sum(matches(x) for x in w.behaviors if x is not None)!=1 or dk[-1][1] not in (0,1<<scope['mode'])):
             raise ValueError('ambiguous native weapon fire selector')
         if not cleanup and not eligible:raise EligibilityLost('original equipped weapon changed')
-        if not cleanup and getattr(find,'armed',False) is False and str(w.CurrentState)!='Active':raise ValueError('activate with idle weapon')
+        if not cleanup and getattr(find,'armed',False) is False and weapon_state_name(w.CurrentState)!='Active':raise ValueError('activate with idle weapon')
         fresh=context()
         if fresh[3] is False and not cleanup:raise EligibilityLost('local weapon session ended')
         if (fresh[3] is not True and not (cleanup and fresh[3] is False)) or tuple(identity(x) for x in fresh[:3])!=tuple(identity(x) for x in (pc,pawn,state)):

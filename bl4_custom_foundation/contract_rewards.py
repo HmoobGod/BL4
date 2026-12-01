@@ -165,7 +165,9 @@ class ContractRewardTrial:
                 self.installed.append(path)
                 result = self.hooks.add_hook(path, self.hooks.Type.PRE, self.hook_id,
                                              lambda obj,args,ret,func,p=path:self.pre(p,obj,args,ret,func))
-                if result is not True or self.hooks.has_hook(path,self.hooks.Type.PRE,self.hook_id) is not True:
+                # UnrealSDK 3.2.0 appends a new identifier but returns False.
+                # All identifiers were absent before registration; require actual insertion.
+                if type(result) is not bool or self.hooks.has_hook(path,self.hooks.Type.PRE,self.hook_id) is not True:
                     raise ValueError('contract getter hook registration failed')
             if self._scope()[1] != ids or not self.permission() or not self._registered():
                 raise ValueError('contract hook admission changed')
@@ -319,23 +321,29 @@ KILL_NAME = 'Att_CombatXP_Multiplier'
 KILL_HOOK = 'bl4_custom_kill_xp_event_r63'
 
 
+def kill_event_identity(functions):
+    """Exact event descriptor independent of attribute getter availability."""
+    fs = [f for f in functions if f._path_name() == KILL_PATH]
+    if len(fs) != 1:
+        raise ValueError('exact kill award required')
+    f = fs[0]; ps = tuple(f._properties())
+    if (f.Outer._path_name() != KILL_PATH.rsplit(':',1)[0] or f.NumParams != 2
+            or tuple((str(p.Name),type(p).__name__,p.PropertyClass._path_name()) for p in ps) !=
+                (('ContextActor','ZObjectProperty','/Script/Engine.Actor'),('OptionalKiller','ZObjectProperty','/Script/OakGame.OakPlayerController'))
+            or any(p.ArrayDim != 1 for p in ps)):
+        raise ValueError('kill award signature mismatch')
+    obj = f.Outer.ClassDefaultObject
+    if identity(obj.AwardKillExperienceToParty.func) != identity(f):
+        raise ValueError('kill award binding mismatch')
+    return identity(f), identity(obj)
+
 class KillXPBinding(ContractBinding):
     def __init__(self, functions, def_type, def_struct):
         super().__init__(functions, def_type, def_struct)
         self.apis = {p:v for p,v in self.apis.items() if not v[2]}
-        fs = [f for f in functions if f._path_name() == KILL_PATH]
-        if len(fs) != 1 or not self.apis:
-            raise ValueError('exact kill award and float getter required')
-        f = fs[0]; ps = tuple(f._properties())
-        if (f.Outer._path_name() != KILL_PATH.rsplit(':',1)[0] or f.NumParams != 2
-                or tuple((str(p.Name),type(p).__name__,p.PropertyClass._path_name()) for p in ps) !=
-                    (('ContextActor','ZObjectProperty','/Script/Engine.Actor'),('OptionalKiller','ZObjectProperty','/Script/OakGame.OakPlayerController'))
-                or any(p.ArrayDim != 1 for p in ps)):
-            raise ValueError('kill award signature mismatch')
-        obj = f.Outer.ClassDefaultObject
-        if identity(obj.AwardKillExperienceToParty.func) != identity(f):
-            raise ValueError('kill award binding mismatch')
-        self.event_ids = identity(f), identity(obj)
+        if not self.apis:
+            raise ValueError('float getter required')
+        self.event_ids = kill_event_identity(functions)
 
     def definition(self, name):
         if name != KILL_NAME: raise ValueError('unsupported kill XP definition')
@@ -377,7 +385,8 @@ class KillXPTrial(ContractRewardTrial):
                 raise ValueError('reward event hook identity unavailable')
             for k,cb in zip(kinds,(self.event_post,self.event_pre),strict=True):
                 self.event_hooks.append(k)
-                if self.hooks.add_hook(self.event_path,k,self.hook_id,cb) is not True or not self._registered():
+                result = self.hooks.add_hook(self.event_path,k,self.hook_id,cb)
+                if type(result) is not bool or not self._registered():
                     raise ValueError('reward event registration failed')
             self.report('EXPERIMENT: '+self.event_label+'; actual awards unverified.')
             return True
@@ -1029,6 +1038,7 @@ class WorldDropBinding:
         if table_struct._path_name()!=WORLD_TABLE_TYPE:raise ValueError('wrong table definition type')
         self.names=(WORLD_TABLE,)
         self.bound={};self.fn_ids={};self.param_type=None;self.handle_type=None
+        self.const_out={}
         signatures={
             WORLD_GET:(('ValueHandle','ZStructProperty',WORLD_HANDLE),('ContextSource','ZObjectProperty','/Script/CoreUObject.Object'),('ReturnValue','ZStructProperty',WORLD_PARAM)),
             WORLD_READ:(('GbxParam','ZStructProperty',WORLD_PARAM),('Context','ZObjectProperty','/Script/CoreUObject.Object'),('ReturnValue','ZFloatProperty','')),
@@ -1047,6 +1057,16 @@ class WorldDropBinding:
                     if old is not None and identity(old)!=identity(p.Struct):raise ValueError('world loot struct alias mismatch')
                     setattr(self,field,p.Struct)
                 elif kind=='ZObjectProperty' and p.PropertyClass._path_name()!=typ:raise ValueError('world loot context mismatch')
+            # SDK returns (return, out...) for every non-return OutParm, even
+            # const-reference inputs. Only the known const input echo may be
+            # ignored by our return override; mutable outputs are not safe.
+            flags=tuple(p.PropertyFlags for p in ps)
+            if any(type(f) is not int or not f&0x80 for f in flags) or any(f&0x400 for f in flags[:-1]) or not flags[-1]&0x400:
+                raise ValueError('world loot parameter flags mismatch')
+            outs=tuple(i for i,f in enumerate(flags[:-1]) if f&0x100)
+            if outs and (path==WORLD_MAKE or outs!=(0,) or flags[0]&0x08000002!=0x08000002):
+                raise ValueError('world loot unexpected mutable output')
+            self.const_out[path]=bool(outs)
             obj=fn.Outer.ClassDefaultObject;bound=getattr(obj,path.rsplit(':',1)[1])
             if identity(bound.func)!=identity(fn) or bound.func._path_name()!=path:raise ValueError('world loot binding mismatch')
             self.bound[path]=(obj,bound);self.fn_ids[path]=identity(fn)
@@ -1079,6 +1099,28 @@ class WorldDropBinding:
     def param(self,v):
         if type(v) is not self.wrapped_type or identity(v._type)!=identity(self.param_type):raise ValueError('unexpected native world loot param')
         return v
+
+    def primary_return(self,result):
+        # Preserve a valid primary value even if the echo is malformed. The
+        # hook already called the original getter; never replay it on HOLD.
+        return self.param(result[0] if type(result) is tuple and result else result)
+
+    def validate_table_return(self,result,cell):
+        if self.const_out[WORLD_GET]:
+            if type(result) is not tuple or len(result)!=2 or self.cell(result[1])!=cell:
+                raise ValueError('world loot table input echo mismatch')
+        elif type(result) is tuple:
+            raise ValueError('unexpected world loot table output')
+
+    def read_float(self,value,owner):
+        result=self.converter(WORLD_READ)(value,owner)
+        if self.const_out[WORLD_READ]:
+            if type(result) is not tuple or len(result)!=2:
+                raise ValueError('world loot float input echo missing')
+            self.param(result[1])  # const opaque FGbxParam echo: type only, not pointer equality
+            return result[0]
+        if type(result) is tuple:raise ValueError('unexpected world loot float output')
+        return result
 
     def converter(self,path):
         obj,bound=self.bound[path]
@@ -1113,17 +1155,18 @@ class WorldDropTrial(DedicatedDropTrial):
         self.busy=True;original=None
         try:
             with self.hooks.prevent_hooking_direct_calls():
-                original=self.binding.param(func(handle,owner))
+                result=func(handle,owner)
+                original=self.binding.primary_return(result)
+                self.binding.validate_table_return(result,cell)
                 if not self.valid(cell,handle,owner):raise ValueError('world loot scope changed after read')
-                read=self.binding.converter(WORLD_READ)
-                n=read(original,owner)
+                n=self.binding.read_float(original,owner)
                 if type(n) is not float or not math.isfinite(n) or not 0.<n<1.:return self.hooks.Block,original
                 if not self.valid(cell,handle,owner):raise ValueError('world loot scope changed after conversion')
                 target=min(1.,n*self.selection)
                 make=self.binding.converter(WORLD_MAKE)
                 adjusted=self.binding.param(make(target))
                 if not self.valid(cell,handle,owner):raise ValueError('world loot scope changed after construction')
-                witness=self.binding.converter(WORLD_READ)(adjusted,owner)
+                witness=self.binding.read_float(adjusted,owner)
                 if type(witness) is not float or not math.isclose(witness,target,rel_tol=1e-6,abs_tol=1e-7):raise ValueError('world loot conversion roundtrip mismatch')
                 if not self.valid(cell,handle,owner):raise ValueError('world loot scope changed before return')
             self.count+=1
@@ -1154,6 +1197,9 @@ class CombinedDropBinding:
     def cell(self,handle):return self.world.cell(handle)
     def param(self,value):return self.world.param(value)
     def converter(self,path):return self.world.converter(path)
+    def primary_return(self,result):return self.world.primary_return(result)
+    def validate_table_return(self,result,cell):return self.world.validate_table_return(result,cell)
+    def read_float(self,value,owner):return self.world.read_float(value,owner)
 
 
 class CombinedDropTrial(WorldDropTrial):

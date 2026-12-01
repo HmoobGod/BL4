@@ -44,6 +44,7 @@ FEATURES = {
     'weapon_spread': ('Weapon spread scale (experimental)', .1, 3.),
     'weapon_recoil': ('Weapon recoil scale (experimental)', .1, 3.),
     'fire_rate': ('Weapon fire rate multiplier (experimental)', .5, 3.),
+    'weapon_charge_speed': ('Weapon charge speed multiplier (experimental)', .5, 3.),
     'reload': ('Weapon reload speed multiplier (experimental)', .5, 3.),
     'swap_time': ('Weapon swap time scale (experimental)', .5, 3.),
     'ammo_regen_rate': ('Existing ammo regeneration rate (experimental)', .5, 3.),
@@ -579,7 +580,7 @@ def target_values(key, baseline, tokens, selection):
         raise ValueError('rarity weight uses 0.1 increments')
     result = []
     for base, (_, _, kind) in zip(baseline, tokens, strict=True):
-        v = base / selection if key in ('reload', 'ammo_regen_delay', 'shield_regen_delay', 'grenade_cooldown', 'melee_cooldown') else base * selection
+        v = base / selection if key in ('reload', 'ammo_regen_delay', 'shield_regen_delay', 'grenade_cooldown', 'melee_cooldown', 'weapon_charge_speed') else base * selection
         if kind == 'ZFloatProperty':
             v = struct.unpack('<f', struct.pack('<f', v))[0]
         if not math.isfinite(v) or not (0 <= v <= 1e6 if key in ZERO_RARITY_KEYS and selection == 0 else 0 < v <= 1e6):
@@ -588,6 +589,8 @@ def target_values(key, baseline, tokens, selection):
             raise ValueError('damage multiplier outside conservative bounds')
         if key == 'splash_radius' and not all(.125 <= x <= 4 for x in (base, v)):
             raise ValueError('splash radius outside conservative bounds')
+        if key == 'weapon_charge_speed' and not all(.05 <= x <= 60. for x in (base, v)):
+            raise ValueError('charge duration outside conservative bounds')
         if key == 'melee_cooldown' and not all(.125 <= x <= 4 for x in (base, v)):
             raise ValueError('melee cooldown outside conservative bounds')
         result.append(v)
