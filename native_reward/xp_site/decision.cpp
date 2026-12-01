@@ -26,6 +26,7 @@ static u32 lane=0, scale=0;
 static u32 armed=0;
 // Mutually exclusive entry/interior configurations for the entire DLL lifetime.
 static u32 entry_mode=0;
+static u32 entry_retired=0;
 static u64 entry_identifier=0;
 EXPORT u32 bl4_xp_configure(void* trampoline) {
     if (!trampoline || bl4_xp_resume || !current_thread()) return 0;
@@ -42,6 +43,12 @@ EXPORT u64 bl4_xp_last_epoch() {
     return bl4_xp_resume && current_thread()==binding_thread ? epoch : ~0ULL;
 }
 EXPORT void bl4_xp_disarm() { __atomic_store_n(&armed,0,__ATOMIC_RELEASE); }
+// Production retirement is terminal. A stale Python host cannot rearm a
+// retired gateway; the resume pointer remains valid for in-flight calls.
+EXPORT void bl4_xp_retire_entry() {
+    __atomic_store_n(&entry_retired,1,__ATOMIC_RELEASE);
+    bl4_xp_disarm();
+}
 static u32 arm_impl(u64 event_epoch,u64 player,u64 track,u64 before,u32 track_lane,u32 factor,u64 identifier) {
     if (current_thread()!=binding_thread || !bl4_xp_resume) return 0;
     // Duplicate arm invalidates rather than replaces an in-flight event.
@@ -56,7 +63,7 @@ EXPORT u32 bl4_xp_arm(u64 event_epoch,u64 player,u64 track,u64 before,u32 track_
     return arm_impl(event_epoch,player,track,before,track_lane,factor,0);
 }
 EXPORT u32 bl4_xp_arm_entry(u64 event_epoch,u64 player,u64 track,u64 before,u32 track_lane,u32 factor,u64 identifier) {
-    if (!entry_mode) return 0;
+    if (!entry_mode || __atomic_load_n(&entry_retired,__ATOMIC_ACQUIRE)) return 0;
     if (!identifier || (identifier&7)) { bl4_xp_disarm(); return 0; }
     return arm_impl(event_epoch,player,track,before,track_lane,factor,identifier);
 }
@@ -87,7 +94,7 @@ EXPORT u64 bl4_xp_decide(u64 player,u64 track,u64 delta,u64 total_cap) {
 // original routine remains responsible for its own native progression cap.
 // Require exact identity of the argument, not a guessed string/offset.
 EXPORT u64 bl4_xp_entry_decide(u64 player,u64 identifier,u64 delta) {
-    if (!entry_mode || current_thread()!=binding_thread ||
+    if (!entry_mode || __atomic_load_n(&entry_retired,__ATOMIC_ACQUIRE) || current_thread()!=binding_thread ||
         !__atomic_load_n(&armed,__ATOMIC_ACQUIRE) || player!=owner || identifier!=entry_identifier) return delta;
     return decide_impl(player,slot,delta,~0ULL);
 }

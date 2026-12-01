@@ -5,6 +5,7 @@
 #include <vector>
 #include <string>
 #include <cstring>
+#include <atomic>
 #ifdef _WIN32
 #include <windows.h>
 #include <MinHook.h>
@@ -53,7 +54,11 @@ int main() {
     using Discard=u32(*)();
     auto prepare=reinterpret_cast<Prepare>(GetProcAddress(lib,"bl4_xp_prepare_entry"));
     auto discard=reinterpret_cast<Discard>(GetProcAddress(lib,"bl4_xp_discard_prepared_entry"));
-    check(prepare&&discard);
+    auto enable_prepared=reinterpret_cast<Discard>(GetProcAddress(lib,"bl4_xp_enable_prepared_entry"));
+    auto disable_prepared=reinterpret_cast<Discard>(GetProcAddress(lib,"bl4_xp_disable_prepared_entry"));
+    using Arm=u32(*)(u64,u64,u64,u64,u32,u32,u64);
+    auto arm_prepared=reinterpret_cast<Arm>(GetProcAddress(lib,"bl4_xp_arm_entry"));
+    check(prepare&&discard&&enable_prepared&&disable_prepared&&arm_prepared);
     DWORD64 image=0;
     auto fn=RtlLookupFunctionEntry(reinterpret_cast<DWORD64>(&witness_award),&image,nullptr);
     check(fn&&image==reinterpret_cast<DWORD64>(GetModuleHandleW(nullptr)));
@@ -129,6 +134,37 @@ int main() {
     // Do not invoke the gateway directly after its process-lifetime resume
     // pointer is retired. This witness terminates with the DLL-equivalent core.
     expect(owner,id,10,10);
+    // Exercise the actual production transition exports last: their native
+    // continuation remains mapped until this disposable process terminates.
+    check(prepare(fn->BeginAddress,fn->EndAddress,original.data(),body_size,fn->UnwindData,meta,meta_size)==1);
+    u32 foreign_status=99;
+    std::thread foreign([&]{foreign_status=enable_prepared();});foreign.join();
+    check(foreign_status==0 && std::memcmp(body,original.data(),body_size)==0);
+    // Only the worker invokes witness_award during transition; the main
+    // thread does not read its non-atomic witness globals until join.
+    auto transition_with_worker=[&](Discard action) {
+        std::atomic<bool> stop{false},ready{false},good{true};
+        std::thread worker([&]{
+            do {
+                if(dispatch(owner,id,10)!=10)good.store(false);
+                ready.store(true);
+            } while(!stop.load());
+        });
+        while(!ready.load())std::this_thread::yield();
+        auto result=action();
+        stop.store(true);worker.join();
+        check(result==1 && good.load());
+    };
+    transition_with_worker(enable_prepared);
+    check(std::memcmp(body,original.data(),body_size)!=0);
+    expect(owner,id,10,10); // actual prepared DLL is initially disarmed
+    check(arm_prepared(1,owner,track,slot[1],0,20,id)==1);
+    expect(owner,id,10,20);expect(owner,id,10,10);
+    transition_with_worker(disable_prepared);
+    check(std::memcmp(body,original.data(),body_size)==0);
+    expect(owner,id,10,10);
+    check(arm_prepared(2,owner,track,slot[1],0,20,id)==0);
+    check(disable_prepared()==1);check(enable_prepared()==0);check(discard()==2);
     std::cout<<checks<<" Windows MinHook entry gateway checks PASS\n";
 #else
     std::cout<<checks<<" Linux compiled entry gateway checks PASS\n";

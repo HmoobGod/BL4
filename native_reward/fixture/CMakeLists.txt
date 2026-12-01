@@ -45,7 +45,7 @@ if(WIN32)
     DEPENDS "${xpdir}/entry_gateway.S" "${xpdir}/decision.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/../reward_core.cpp" VERBATIM)
   set_source_files_properties("${entry_obj}" "${entry_decision}" "${entry_core}" PROPERTIES GENERATED TRUE EXTERNAL_OBJECT TRUE)
   add_custom_target(xp_entry_objects DEPENDS "${entry_obj}" "${entry_decision}" "${entry_core}")
-  # Actual production-preparation library. No activation export or game receipt.
+  # Production-preparation and guarded transition library. No game receipt or F8 activation.
   add_library(bl4_xp_entry_preparation SHARED "${xpdir}/entry_prepare.cpp"
     "${xpdir}/trampoline_unwind.cpp" "${entry_decision}" "${entry_core}" "${entry_obj}")
   target_link_libraries(bl4_xp_entry_preparation PRIVATE minhook)

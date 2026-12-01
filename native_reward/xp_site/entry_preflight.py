@@ -1,6 +1,6 @@
 """Authenticate an owner-supplied on-disk receipt before native preparation.
-No game activation, no process writes. The preparation DLL compares the loaded
-image independently and creates only a disabled hook. Private evidence remains
+No game activation, no process writes from this wrapper. The native library
+compares the loaded image independently and creates a disabled hook. Private evidence remains
 outside public source. This module is not an F8 control or an installer release.
 """
 import ctypes as C
@@ -54,7 +54,8 @@ def validate_receipt(executable, receipt):
 
 
 class PreparedEntry:
-    """Same-process Windows preparation. There is intentionally no enable method."""
+    """Same-process Windows preparation. Native transition exports are not exposed
+    here: verified earned-source admission is still required before game activation."""
     def __init__(self, dll, receipt_path, dll_sha256):
         if sys.platform!='win32': raise OSError('requires Windows in the game process')
         receipt=json.loads(Path(receipt_path).read_text(encoding='utf-8'))
