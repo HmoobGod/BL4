@@ -240,10 +240,11 @@ def build(source, source_sha, parser, parser_sha, oodle, oodle_sha, workspace,
             raise ValueError('decoder conversion requires raw NCS mode')
         oodle = checked(oodle, oodle_sha)
     if source.stat().st_size > MAX_BYTES or not re.fullmatch(
-            r'Nexus-Data-(?:gbx_ue_data_table|inv)[0-9]+\.ncs', source.name):
+            r'Nexus-Data-(?:gbx_ue_data_table|inv|inv_aspect)[0-9]+\.ncs', source.name):
         raise ValueError('unsupported source NCS filename or size')
     if (kind == 'gear' and not source.name.startswith('Nexus-Data-gbx_ue_data_table')) or (
-            kind == 'pickup' and not re.fullmatch(r'Nexus-Data-inv[0-9]+\.ncs', source.name)):
+            kind == 'pickup' and not re.fullmatch(r'Nexus-Data-inv[0-9]+\.ncs', source.name)) or (
+            kind == 'cash-aspect' and not re.fullmatch(r'Nexus-Data-inv_aspect[0-9]+\.ncs', source.name)):
         raise ValueError('source family mismatch')
     if not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}', name):
         raise ValueError('invalid candidate name')

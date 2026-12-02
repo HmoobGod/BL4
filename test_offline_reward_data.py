@@ -120,3 +120,65 @@ class OfflineRewardData(unittest.TestCase):
             d=gear()
             d['gbx_ue_data_table']['records'][0]['entries'][0]['__op']=op
             with self.assertRaises(ValueError):R.gear_patch(d,'3')
+
+
+def cash_aspects():
+    def aspect(name,kind):
+        return {'inv_aspect':name,'parent':"inv_aspect'pickup_attr_effects'",
+                'attributeeffects':[{'attributetomodify':"attribute'"+kind+"_held'",
+                  'modifiertype':'PostAdd','modifiervalue':{'constant':'1.000000',
+                  'datatablevalue':dict(R.EMPTY_TABLE),'attribute':"attribute'calc_cash_pickup'",
+                  'postscale':'1.000000'}}]}
+    return {'inv_aspect':{'records':[{'entries':[
+        {'__op':2,'pickup_cash_aspect':aspect('pickup_cash_aspect','cash')},
+        {'__op':2,'pickup_eridium_aspect':aspect('pickup_eridium_aspect','eridium')},
+        {'pickup_attr_effects':{'untouched':True}}]}]}}
+
+def cash_value(data):
+    return dict(R.entries(data,'inv_aspect'))['pickup_cash_aspect']['attributeeffects'][0]['modifiervalue']
+
+
+class OrdinaryCashAspect(unittest.TestCase):
+    def test_native_level_initializer_preserved(self):
+        src=cash_aspects();before=copy.deepcopy(src)
+        out,changes=R.cash_aspect_patch(src,'3.5')
+        self.assertEqual(src,before)
+        self.assertEqual(changes,[('pickup_cash_aspect','1.000000','3.500000')])
+        expected=copy.deepcopy(src);cash_value(expected)['postscale']='3.500000'
+        self.assertEqual(out,expected)
+        self.assertEqual(cash_value(out)['attribute'],"attribute'calc_cash_pickup'")
+
+    def test_unsupported_dynamic_shape_refused(self):
+        for field,value in (('attribute',"attribute'calc_eridium_pickup'"),
+                            ('postscale','2.000000'),('constant','5.000000'),
+                            ('datatablevalue',{})):
+            src=cash_aspects();cash_value(src)[field]=value
+            with self.assertRaises(ValueError):R.cash_aspect_patch(src,'2')
+
+    def test_cross_aspect_dependence_refused(self):
+        src=cash_aspects()
+        dict(R.entries(src,'inv_aspect'))['pickup_eridium_aspect']['parent']="inv_aspect'pickup_cash_aspect'"
+        with self.assertRaisesRegex(ValueError,'dependent aspect'):R.cash_aspect_patch(src,'3')
+
+    def test_duplicate_or_removed_aspect_refused(self):
+        for operation in (1,3):
+            src=cash_aspects();src['inv_aspect']['records'][0]['entries'][0]['__op']=operation
+            with self.assertRaises(ValueError):R.cash_aspect_patch(src,'3')
+        src=cash_aspects();items=src['inv_aspect']['records'][0]['entries']
+        items.append(copy.deepcopy(items[0]))
+        with self.assertRaises(ValueError):R.cash_aspect_patch(src,'3')
+
+    def test_neutral_cash_preserves_data(self):
+        src=cash_aspects();out,changes=R.cash_aspect_patch(src,'1')
+        self.assertEqual(out,src);self.assertEqual(changes,[])
+
+    def test_ordinary_cash_file_is_independent(self):
+        with tempfile.TemporaryDirectory() as temp:
+            src=Path(temp)/'source.json';dst=Path(temp)/'candidate.json'
+            src.write_text(json.dumps(cash_aspects()))
+            sha=hashlib.sha256(src.read_bytes()).hexdigest()
+            for q,e in (('2','1'),('1','2')):
+                with self.assertRaises(ValueError):R.prepare(src,dst,sha,'cash-aspect',q,'3',e)
+            changes,_=R.prepare(src,dst,sha,'cash-aspect','1','3','1')
+            self.assertEqual(len(changes),1)
+            self.assertEqual(cash_value(json.loads(dst.read_text()))['postscale'],'3.000000')

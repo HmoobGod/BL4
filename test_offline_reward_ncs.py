@@ -269,3 +269,17 @@ class OfflineRewardNcs(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'decoder payload size mismatch'):
                 B.convert_raw_ncs(original,bad,self.parser)
         self.assertFalse(bad.exists())
+
+    def test_ordinary_cash_aspect_typed_codec(self):
+        from test_offline_reward_data import cash_aspects, cash_value
+        self.source=self.root/'Nexus-Data-inv_aspect0.ncs'
+        data=cash_aspects()
+        cash_value(data)['postscale']={'__typeFlags':513,'value':'1.000000'}
+        self.source.write_text(json.dumps(data))
+        manifest=self.build(kind='cash-aspect',quantity='1',cash='3.5')
+        result=json.loads((self.root/'candidate'/self.source.name).read_text())
+        expected=copy.deepcopy(data)
+        cash_value(expected)['postscale']['value']='3.500000'
+        self.assertEqual(result,expected)
+        self.assertEqual(manifest['changes'],[('pickup_cash_aspect','1.000000','3.500000')])
+        self.assertFalse(manifest['gameplay_verified'])

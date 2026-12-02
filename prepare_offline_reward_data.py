@@ -74,7 +74,7 @@ def entries(data, family):
                     raise ValueError('unknown decoded record operation')
                 # Full decoder operation 2 supplies data; delete/ref records
                 # cannot be treated as an actual reward definition.
-                if op!=2 and (keys[0]=='table_enemydrops' or keys[0] in PICKUPS):
+                if op!=2 and (keys[0] in ('table_enemydrops','pickup_cash_aspect') or keys[0] in PICKUPS):
                     raise ValueError('target is not a data definition')
             yield keys[0],entry[keys[0]]
 
@@ -165,6 +165,49 @@ def pickup_patch(data, cash='1', eridium='1'):
     return out,changes
 
 
+def cash_aspect_patch(data, cash):
+    """Experimental inherited ordinary cash payout, not a global formula edit.
+
+    Retain the native level-dependent attribute initializer and change only
+    its final postscale. No structural changes, direct grants, or Eridium
+    effect edits. Current-build raw aspect layout must match this schema.
+    """
+    m=factor(cash,10)
+    out=copy.deepcopy(data)
+    records=list(entries(out,'inv_aspect'))
+    matches=[v for k,v in records if k=='pickup_cash_aspect']
+    if len(matches)!=1:raise ValueError('cash aspect absent or ambiguous')
+    aspect=matches[0]
+    if (type(aspect) is not dict or type(aspect.get('inv_aspect')) is not str
+            or aspect['inv_aspect'].casefold()!='pickup_cash_aspect'
+            or aspect.get('parent')!="inv_aspect'pickup_attr_effects'"):
+        raise ValueError('cash aspect identity mismatch')
+    effects=aspect.get('attributeeffects')
+    if type(effects) is not list or len(effects)!=1 or type(effects[0]) is not dict:
+        raise ValueError('unknown cash aspect effect layout')
+    effect=effects[0];v=effect.get('modifiervalue')
+    if (effect.get('attributetomodify')!="attribute'cash_held'"
+            or effect.get('modifiertype')!='PostAdd'
+            or type(v) is not dict or set(v)!={'constant','datatablevalue','attribute','postscale'}
+            or v['datatablevalue']!=EMPTY_TABLE
+            or v['attribute']!="attribute'calc_cash_pickup'"
+            or constant_text(v['constant']) not in (0,1)
+            or v['postscale']!='1.000000'):
+        raise ValueError('cash aspect initializer differs from expected dynamic layout')
+    # Refuse a visible cross-currency inheritance edge. The compact historical
+    # data suggests sibling aspects; missing shards still require review.
+    for key,other in records:
+        if key=='pickup_cash_aspect' or type(other) is not dict:continue
+        if other.get('parent')=="inv_aspect'pickup_cash_aspect'":
+            raise ValueError('cash aspect has dependent aspect; inspect inheritance')
+    old=v['postscale'];new=format(m,'.6f')
+    changes=[]
+    if old!=new:
+        v['postscale']=new
+        changes.append(('pickup_cash_aspect',old,new))
+    return out,changes
+
+
 def no_duplicate_keys(pairs):
     d={}
     for k,v in pairs:
@@ -189,6 +232,10 @@ def prepare(src,dst,expected_sha,kind,quantity='1',cash='1',eridium='1'):
     elif kind=='pickup':
         if factor(quantity,5)!=1:raise ValueError('separate gear table file required')
         out,changes=pickup_patch(data,cash,eridium)
+    elif kind=='cash-aspect':
+        if factor(quantity,5)!=1 or factor(eridium,10)!=1:
+            raise ValueError('separate gear and Eridium files required')
+        out,changes=cash_aspect_patch(data,cash)
     else:raise ValueError('unsupported patch family')
     encoded=(json.dumps(out,ensure_ascii=False,indent=2,allow_nan=False)+'\n').encode('utf-8')
     with dst.open('xb') as f:f.write(encoded)
@@ -197,7 +244,7 @@ def prepare(src,dst,expected_sha,kind,quantity='1',cash='1',eridium='1'):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('kind',choices=('gear','pickup'));p.add_argument('input');p.add_argument('output')
+    p.add_argument('kind',choices=('gear','pickup','cash-aspect'));p.add_argument('input');p.add_argument('output')
     p.add_argument('--sha256',required=True);p.add_argument('--quantity',default='1')
     p.add_argument('--cash',default='1');p.add_argument('--eridium',default='1')
     p.add_argument('--offline-only',action='store_true',required=True,
