@@ -48,6 +48,54 @@ def equal_json(a, b):
         b, sort_keys=True, ensure_ascii=False, allow_nan=False)
 
 
+def is_type_wrapper(node):
+    if type(node) is not dict or '__typeFlags' not in node:
+        return False
+    if (set(node) != {'__typeFlags', 'value'} or type(node['__typeFlags']) is not int
+            or not 0 <= node['__typeFlags'] <= 0xffffffff):
+        raise ValueError('unrecognized codec type wrapper')
+    return True
+
+
+def flatten_typed(node):
+    """Project a codec tree to the existing reviewed transformer schema."""
+    if is_type_wrapper(node):
+        return flatten_typed(node['value'])
+    if type(node) is dict:
+        return {key: flatten_typed(value) for key, value in node.items()}
+    if type(node) is list:
+        return [flatten_typed(value) for value in node]
+    return node
+
+
+def apply_typed_edits(node, before, after):
+    """Restore scalar-only edits to the original tree without losing flags."""
+    if equal_json(before, after):
+        return node
+    if is_type_wrapper(node):
+        return {'__typeFlags': node['__typeFlags'],
+                'value': apply_typed_edits(node['value'], before, after)}
+    if type(node) is dict and type(before) is dict and type(after) is dict:
+        if set(node) != set(before) or set(before) != set(after):
+            raise ValueError('reward edit changed object shape')
+        return {k: apply_typed_edits(v, before[k], after[k]) for k, v in node.items()}
+    if type(node) is list and type(before) is list and type(after) is list:
+        if len(node) != len(before) or len(before) != len(after):
+            raise ValueError('reward edit changed array shape')
+        return [apply_typed_edits(n, b, a) for n, b, a in zip(node, before, after)]
+    if (type(node) is str and type(before) is str and type(after) is str
+            and node == before and re.fullmatch(r'(?:0|[1-9][0-9]{0,5})\.[0-9]{6}', before)
+            and re.fullmatch(r'(?:0|[1-9][0-9]{0,5})\.[0-9]{6}', after)):
+        return after
+    raise ValueError('reward edit was not a reviewed numeric leaf replacement')
+
+
+def write_json(path, value):
+    with path.open('x', encoding='utf-8') as stream:
+        json.dump(value, stream, ensure_ascii=False, indent=2, allow_nan=False)
+        stream.write('\n')
+
+
 def invoke(args, cwd):
     # Do not include private codec logs or data in terminal output.
     result = subprocess.run([str(x) for x in args], cwd=cwd, stdin=subprocess.DEVNULL,
@@ -110,6 +158,9 @@ def pack_candidate(repak, original_pak, member, version, original, candidate, wo
         raise ValueError('explicit verified PAK version required')
     member = member_path(member, original.name)
     # Verify the exact original member against the extracted source.
+    original_info = runner([repak, 'info', original_pak], work).decode('utf-8').splitlines()
+    if 'mount point: ../../../' not in original_info or 'version: '+version not in original_info:
+        raise ValueError('original PAK mount/version mismatch')
     extracted = runner([repak, 'get', original_pak, str(member)], work)
     if hashlib.sha256(extracted).hexdigest() != digest(original):
         raise ValueError('original PAK member mismatch')
@@ -184,9 +235,21 @@ def build(source, source_sha, parser, parser_sha, oodle, oodle_sha, workspace,
         edits.mkdir()
         patched = edits / decoded.name
         shutil.copy2(metadata, edits / metadata.name)
-        changes, _ = prepare(decoded, patched, digest(decoded), kind, quantity, cash, eridium)
+        # Full NcsParser outputs may contain per-node __typeFlags wrappers.
+        # Preserve original flags and metadata; only edit reviewed leaf values.
+        projected = flatten_typed(baseline)
+        projection_path = work / 'projection.json'
+        projection_out = work / 'projection_edited.json'
+        write_json(projection_path, projected)
+        changes, _ = prepare(projection_path, projection_out, digest(projection_path),
+                             kind, quantity, cash, eridium)
         if not changes:
             raise ValueError('no actual reward change requested')
+        transformed = read_json(projection_out)
+        typed = apply_typed_edits(baseline, projected, transformed)
+        if not equal_json(flatten_typed(typed), transformed):
+            raise ValueError('typed edit did not preserve projected result')
+        write_json(patched, typed)
         candidate = codec.encode(patched, work / 'encoded')
         redecoded, _ = codec.decode(candidate, work / 'encoded_decoded')
         if not equal_json(read_json(redecoded), read_json(patched)):

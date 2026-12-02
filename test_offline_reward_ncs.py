@@ -135,3 +135,67 @@ class OfflineRewardNcs(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.build(**args)
         self.assertFalse((self.root/'candidate').exists())
+
+    def test_typed_codec_preserves_wrappers_and_dependencies(self):
+        data = gear()
+        cell = rows(data)[0]['row_value']['guns_howmany']
+        cell['default'] = {'__typeFlags':515,'value':{
+            'constant':{'__typeFlags':513,'value':'2.000000'}}}
+        cell['defaultchance'] = {'__typeFlags':515,'value':cell['defaultchance']}
+        entry = data['gbx_ue_data_table']['records'][0]['entries'][0]
+        entry['__dep_entries'] = [{'opaque':{'__typeFlags':999,'value':'unknown'}}]
+        self.source.write_text(json.dumps(data))
+        manifest = self.build()
+        result = json.loads((self.root/'candidate'/self.source.name).read_text())
+        updated = rows(result)[0]['row_value']['guns_howmany']
+        self.assertEqual(updated['default'], {'__typeFlags':515,'value':{
+            'constant':{'__typeFlags':513,'value':'6.000000'}}})
+        self.assertEqual(updated['defaultchance'], cell['defaultchance'])
+        self.assertEqual(result['gbx_ue_data_table']['records'][0]['entries'][0]['__dep_entries'],
+                         entry['__dep_entries'])
+        self.assertTrue(manifest['modified_roundtrip'])
+
+    def test_full_nested_typed_projection(self):
+        flat = {'a':[{'constant':'2.000000'}], 'untouched':{'value':True}}
+        node = {'__typeFlags':515,'value':{
+            'a':{'__typeFlags':514,'value':[{'__typeFlags':515,'value':{
+                'constant':{'__typeFlags':513,'value':'2.000000'}}}]},
+            'untouched':{'__typeFlags':515,'value':{'value':True}}}}
+        self.assertEqual(B.flatten_typed(node), flat)
+        changed = copy.deepcopy(flat)
+        changed['a'][0]['constant'] = '6.000000'
+        result = B.apply_typed_edits(node, flat, changed)
+        self.assertEqual(B.flatten_typed(result), changed)
+        self.assertEqual(result['__typeFlags'], 515)
+        self.assertEqual(result['value']['untouched'], node['value']['untouched'])
+
+    def test_unknown_wrapper_refused(self):
+        for node in ({'__typeFlags':True,'value':'1.000000'},
+                     {'__typeFlags':513,'value':'1.000000','extra':2}):
+            with self.assertRaisesRegex(ValueError,'unrecognized codec type wrapper'):
+                B.flatten_typed(node)
+
+    def test_type_or_shape_change_refused(self):
+        for before, after in (({'x':'1.000000'},{'x':'2.000000','y':1}),
+                              (['1.000000'],['1.000000','2.000000']),
+                              ('1.000000','other'),(1,2)):
+            with self.assertRaises(ValueError):
+                B.apply_typed_edits(before,before,after)
+
+    def test_changed_type_flag_roundtrip_refused(self):
+        data = gear()
+        cell = rows(data)[0]['row_value']['guns_howmany']
+        cell['default'] = {'__typeFlags':515,'value':{'constant':'2.000000'}}
+        self.source.write_text(json.dumps(data))
+        def corrupt(args,cwd):
+            result = self.runner(args,cwd)
+            if len(self.calls)==5:
+                inp = Path(args[1])
+                out = Path(args[0]).parent/'output'/'json'/(inp.stem+'.json')
+                changed = json.loads(out.read_text())
+                rows(changed)[0]['row_value']['guns_howmany']['default']['__typeFlags'] = 516
+                out.write_text(json.dumps(changed))
+            return result
+        with self.assertRaisesRegex(ValueError,'modified NCS roundtrip'):
+            self.build(runner=corrupt)
+        self.assertFalse((self.root/'candidate').exists())
