@@ -185,6 +185,42 @@ class CollectionTests(unittest.TestCase):
         self.assertEqual(result['coverage'], {'inv_aspect':2})
         self.assertEqual({r['name'] for r in result['files']}, {'Nexus-Data-inv_aspect0.ncs','Nexus-Data-inv_aspect_2.ncs'})
 
+    def test_reward_only_pinned_collection(self):
+        exe=self.game/'OakGame/Binaries/Win64/Borderlands4.exe'
+        exe.parent.mkdir(parents=True)
+        exe.write_bytes(b'executable fixture')
+        sha=hashlib.sha256(exe.read_bytes()).hexdigest()
+        p=self.pak('pakchunk0-Windows.pak',{'Nexus-Data-inv0.ncs':self.entry(),
+                    'Nexus-Data-attribute0.ncs':self.entry(),'Nexus-Data-ui_stat0.ncs':self.entry()})
+        result=c.collect(self.game,None,self.output,self.backend,reward_only=True,expected_exe_sha256=sha)
+        self.assertEqual(result['coverage'],{'inv':1,'attribute':1})
+        self.assertEqual(result['executable_sha256'],sha)
+        self.assertEqual(result['indexed_paks'],[{'name':p.name,'size':512,'priority':[-1,0]}])
+        self.assertNotIn('ui_stat',result['targets'])
+
+    def test_reward_only_missing_or_wrong_pin_refused(self):
+        exe=self.game/'OakGame/Binaries/Win64/Borderlands4.exe'
+        exe.parent.mkdir(parents=True)
+        exe.write_bytes(b'executable fixture')
+        for sha in (None,'0'*64):
+            with self.assertRaises(ValueError):
+                c.collect(self.game,None,self.output,self.backend,reward_only=True,expected_exe_sha256=sha)
+        self.assertFalse(self.output.exists())
+        self.assertEqual(self.reads,[])
+
+    def test_pinned_executable_change_removes_output(self):
+        exe=self.game/'OakGame/Binaries/Win64/Borderlands4.exe'
+        exe.parent.mkdir(parents=True)
+        exe.write_bytes(b'executable fixture')
+        sha=hashlib.sha256(exe.read_bytes()).hexdigest()
+        self.pak('pakchunk0-Windows.pak',{'Nexus-Data-inv0.ncs':self.entry()})
+        def change(*args):
+            exe.write_bytes(b'changed executable')
+            return self.data
+        self.backend.read_entry=change
+        with self.assertRaisesRegex(ValueError,'executable changed'):
+            c.collect(self.game,None,self.output,self.backend,reward_only=True,expected_exe_sha256=sha)
+        self.assertFalse(self.output.exists())
 
 
 if __name__ == '__main__':
