@@ -47,6 +47,25 @@ def verify_raw_ncs(path):
         raise ValueError('not a supported uncompressed NCS frame')
 
 
+def convert_raw_ncs(original, target, decoder):
+    # Reuse the existing pinned, bounded decoder. No guessed raw blocks,
+    # no proprietary Oodle library, and no failed-decode fallback.
+    from tools.ncs_decoder.decode_ncs import decode
+    data=original.read_bytes()
+    if len(data)<16 or data[:4]!=b'\x01NCS':
+        raise ValueError('invalid original NCS frame')
+    flags,declared,stored=struct.unpack_from('<III',data,4)
+    if flags==0:
+        raise ValueError('compressed source required for decoder conversion')
+    payload=decode(data,decoder)
+    if len(payload)!=declared:
+        raise ValueError('decoder payload size mismatch')
+    with target.open('xb') as f:
+        f.write(struct.pack('<4sIII',data[:4],0,len(payload),len(payload)))
+        f.write(payload)
+    verify_raw_ncs(target)
+
+
 def read_json(path):
     if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_BYTES:
         raise ValueError('missing or oversized codec output')
@@ -203,7 +222,8 @@ def pack_candidate(repak, original_pak, member, version, original, candidate, wo
 def build(source, source_sha, parser, parser_sha, oodle, oodle_sha, workspace,
           name, kind, quantity='1', cash='1', eridium='1', *, offline_only=False,
           repak=None, repak_sha=None, original_pak=None, pak_sha=None,
-          member=None, pak_version=None, raw_ncs=False, runner=invoke):
+          member=None, pak_version=None, raw_ncs=False, decoder=None, decoder_sha=None,
+          runner=invoke):
     if offline_only is not True:
         raise ValueError('private offline-only acknowledgement required')
     source = checked(source, source_sha)
@@ -211,8 +231,13 @@ def build(source, source_sha, parser, parser_sha, oodle, oodle_sha, workspace,
     if raw_ncs is True:
         if oodle is not None or oodle_sha is not None:
             raise ValueError('raw NCS mode must not load Oodle')
-        verify_raw_ncs(source)
+        if decoder is not None or decoder_sha is not None:
+            decoder=checked(decoder,decoder_sha)
+        else:
+            verify_raw_ncs(source)
     else:
+        if decoder is not None or decoder_sha is not None:
+            raise ValueError('decoder conversion requires raw NCS mode')
         oodle = checked(oodle, oodle_sha)
     if source.stat().st_size > MAX_BYTES or not re.fullmatch(
             r'Nexus-Data-(?:gbx_ue_data_table|inv)[0-9]+\.ncs', source.name):
@@ -246,7 +271,12 @@ def build(source, source_sha, parser, parser_sha, oodle, oodle_sha, workspace,
         shutil.copy2(source, original)
         if digest(original) != source_sha.lower():
             raise ValueError('source changed while copying')
-        decoded, metadata = codec.decode(original, work / 'decoded')
+        codec_source=original
+        if decoder is not None:
+            raw_dir=work/'raw_source';raw_dir.mkdir()
+            codec_source=raw_dir/original.name
+            convert_raw_ncs(original,codec_source,decoder)
+        decoded, metadata = codec.decode(codec_source, work / 'decoded')
         baseline = read_json(decoded)
         # An unchanged encode/decode must succeed before modifying data.
         roundtrip = codec.encode(decoded, work / 'noop')
@@ -256,7 +286,7 @@ def build(source, source_sha, parser, parser_sha, oodle, oodle_sha, workspace,
         if not equal_json(read_json(check), baseline):
             raise ValueError('unchanged NCS roundtrip changed decoded fields')
         if raw_ncs and (not equal_json(read_json(metadata),read_json(check_metadata))
-                        or digest(roundtrip)!=digest(original)):
+                        or digest(roundtrip)!=digest(codec_source)):
             raise ValueError('raw NCS unchanged roundtrip not byte exact')
         edits = work / 'edits'
         edits.mkdir()
@@ -285,7 +315,7 @@ def build(source, source_sha, parser, parser_sha, oodle, oodle_sha, workspace,
             raise ValueError('modified NCS roundtrip changed intended or untouched fields')
         if raw_ncs and not equal_json(read_json(metadata),read_json(candidate_metadata)):
             raise ValueError('raw NCS modified roundtrip changed metadata')
-        if digest(candidate) == digest(original):
+        if digest(candidate) == digest(codec_source):
             raise ValueError('encoded candidate unexpectedly identical to source')
         pak = None
         if repak is not None:
@@ -296,12 +326,16 @@ def build(source, source_sha, parser, parser_sha, oodle, oodle_sha, workspace,
             checked(path, sha)
         if oodle is not None:
             checked(oodle,oodle_sha)
+        if decoder is not None:
+            checked(decoder,decoder_sha)
         if repak is not None:
             checked(repak, repak_sha)
             checked(original_pak, pak_sha)
         manifest = {'source_name': source.name, 'source_sha256': source_sha.lower(),
                     'parser_sha256': parser_sha.lower(), 'oodle_sha256': oodle_sha.lower() if oodle_sha else None,
                     'raw_ncs': raw_ncs, 'byte_exact_baseline': raw_ncs,
+                    'decoded_source_sha256': digest(codec_source),
+                    'decoder_sha256': decoder_sha.lower() if decoder_sha else None,
                     'kind': kind, 'quantity': str(quantity), 'cash': str(cash),
                     'eridium': str(eridium), 'changes': changes,
                     'baseline_roundtrip': True, 'modified_roundtrip': True,
@@ -331,7 +365,7 @@ def main():
         p.add_argument('--'+key, required=True)
     for key in ('quantity','cash','eridium'):
         p.add_argument('--'+key, default='1')
-    for key in ('oodle','oodle-sha','repak','repak-sha','original-pak','pak-sha','member','pak-version'):
+    for key in ('oodle','oodle-sha','decoder','decoder-sha','repak','repak-sha','original-pak','pak-sha','member','pak-version'):
         p.add_argument('--'+key)
     p.add_argument('--raw-ncs', action='store_true', help='Explicit uncompressed source frame; no Oodle')
     p.add_argument('--offline-only', action='store_true', required=True)

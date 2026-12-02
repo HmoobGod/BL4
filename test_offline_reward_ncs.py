@@ -242,3 +242,30 @@ class OfflineRewardNcs(unittest.TestCase):
         self.assertIsNone(manifest['oodle_sha256'])
         self.assertEqual(self.calls,['.ncs','.json','.ncs','.json','.ncs'])
         B.verify_raw_ncs(self.root/'candidate'/self.source.name)
+
+    def test_raw_conversion_requires_pinned_decoder(self):
+        with self.assertRaises(ValueError):
+            self.build(raw_ncs=True,oodle=None,oodle_sha=None,decoder=self.parser,
+                       decoder_sha='0'*64)
+        with self.assertRaisesRegex(ValueError,'decoder conversion requires'):
+            self.build(decoder=self.parser,decoder_sha=B.digest(self.parser))
+        self.assertEqual(self.calls,[])
+
+    def test_convert_compressed_source_reuses_bounded_decoder(self):
+        from unittest.mock import patch
+        payload=b'decoded native payload'
+        original=self.source
+        original.write_bytes(struct.pack('<4sIII',b'\x01NCS',3,len(payload),64)+b'x'*64)
+        initial=original.read_bytes()
+        out=self.root/'converted.ncs'
+        with patch('tools.ncs_decoder.decode_ncs.decode',return_value=payload) as decode:
+            B.convert_raw_ncs(original,out,self.parser)
+            decode.assert_called_once_with(initial,self.parser)
+        B.verify_raw_ncs(out)
+        self.assertEqual(out.read_bytes()[16:],payload)
+        self.assertEqual(original.read_bytes(),initial)
+        bad=self.root/'bad.ncs'
+        with patch('tools.ncs_decoder.decode_ncs.decode',return_value=b'short'):
+            with self.assertRaisesRegex(ValueError,'decoder payload size mismatch'):
+                B.convert_raw_ncs(original,bad,self.parser)
+        self.assertFalse(bad.exists())
