@@ -98,10 +98,12 @@ class Binding:
             self.check(r[1],PARAM);out.append(r[0])
         return tuple(out)
     def make_float(self,v):return self.check(self.calls['Conv_FloatToGbxParam'](v),PARAM)
+    def accepts_float_fingerprint(self,fp,v):
+        return any(re.match(r'^\s*float\s*[:=(\s]',s,re.I) for s in fp)
     def typed_float(self,p,v,missing):
         fp=self.fingerprint(p);canonical=self.fingerprint(self.make_float(v))
-        # Require actual native type-bearing text, not merely a numeric summary.
-        if fp!=canonical or fp==missing or not any(re.match(r'^\s*float\s*[:=(\s]',s,re.I) for s in fp):raise ValueError('existing constant float identity not established')
+        # Existing typed text policy remains strict except in cash formula binding.
+        if fp!=canonical or fp==missing or not self.accepts_float_fingerprint(fp,v):raise ValueError('existing constant float identity not established')
         for n,x in [('Conv_IntToGbxParam',int(v)),('Conv_DoubleToGbxParam',v),('Conv_StringToGbxParam',str(v))]:
             r=self.calls[n](x)
             if self.fingerprint(self.check(r,PARAM))==fp:raise ValueError('native serialization does not distinguish parameter types')
@@ -325,6 +327,12 @@ class CashFormulaBinding(Binding):
     targets={'progress_money':CASH_GENERIC}
     formula_peer=TARGETS['progress_money']
 
+    def accepts_float_fingerprint(self,fp,v):
+        if super().accepts_float_fingerprint(fp,v):return True
+        # Only canonical bare numeric summaries, not opaque or typed non-floats.
+        return all(re.fullmatch(r'\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?\s*',s)
+                   and math.isfinite(float(s)) and near(float(s),v) for s in fp)
+
     def formula(self,pawn):
         d=self.def_type(CASH_FORMULA,self.def_struct,True)
         if type(d) is not self.def_type or d._name!=CASH_FORMULA or identity(d._type)!=identity(self.def_struct):
@@ -374,7 +382,7 @@ class CashFormulaTrial(Trial):
         try:
             objs,key,missing,v,fp,p,peers,witness=self.stable()
             self.target=number(v*self.scale)
-            if (witness is None and self.requires_formula) or (witness is not None and not self.formula_matches(witness,v)):raise ValueError('existing cash formula does not agree with selected entry')
+            if (witness is None and (self.requires_formula or not Binding.accepts_float_fingerprint(self.binding,fp,v))) or (witness is not None and not self.formula_matches(witness,v)):raise ValueError('existing cash formula does not agree with selected entry')
             if self.permission() is not True or near(v,self.target):raise ValueError('activation not permitted or ineffective target')
             self.formula_base=witness[:3] if witness is not None else None
             self.formula_level=witness[2] if witness is not None else None

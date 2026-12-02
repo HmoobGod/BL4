@@ -95,3 +95,39 @@ class CashFormulaTests(RewardTests):
     def test_primary_sentinel_formula_preserves_legacy(self):
         self.override=-123456.;l=self.witnessed_primary();self.assertTrue(l.begin(),self.messages);self.assertIsNone(l.formula_base)
         self.tick(l);self.assertEqual(l.phase,'active',self.messages);l.stop('test');self.tick(l);self.tick(l);self.assertEqual(l.phase,'done',self.messages)
+
+    def numeric_cash_fingerprint(self,binding,collision=False):
+        for n in ('Conv_GbxParamToString','GetSummary_GbxParam'):
+            old=binding.calls[n]
+            def render(p,old=old):
+                if p.kind=='Float' or (collision and p.kind=='Double'):
+                    return (f'{p.v:.6f}',p)
+                return old(p)
+            binding.calls[n]=render
+
+    def test_numeric_cash_formula_cycle(self):
+        l=self.alternative();self.numeric_cash_fingerprint(l.binding)
+        self.assertTrue(l.begin(),self.messages);self.tick(l)
+        self.assertEqual(l.phase,'active',self.messages)
+        self.assertEqual(self.values[self.generic][1],3.)
+        l.stop('test');self.tick(l);self.tick(l)
+        self.assertEqual(l.phase,'done',self.messages)
+        self.assertEqual(self.values[self.generic][1],1.5)
+
+    def test_numeric_cash_double_collision_holds(self):
+        l=self.alternative();self.numeric_cash_fingerprint(l.binding,True)
+        self.assertFalse(l.begin());self.assertFalse(self.calls)
+
+    def test_numeric_primary_requires_formula(self):
+        l=self.witnessed_primary();self.numeric_cash_fingerprint(l.binding)
+        del self.defs.definitions[self.R.CASH_FORMULA]
+        self.assertFalse(l.begin());self.assertFalse(self.calls)
+
+    def test_numeric_cash_scalar_disagreement_holds(self):
+        l=self.alternative();self.numeric_cash_fingerprint(l.binding)
+        l.binding.calls['GetGbxParam_Float']=lambda p,pawn:(float(p.v)+1,p)
+        self.assertFalse(l.begin());self.assertFalse(self.calls)
+
+    def test_numeric_non_cash_stays_strict(self):
+        l=self.lane('progress_eridium');l.binding=self.bind();self.numeric_cash_fingerprint(l.binding)
+        self.assertFalse(l.begin());self.assertFalse(self.calls)
