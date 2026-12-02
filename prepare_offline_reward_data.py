@@ -60,9 +60,15 @@ def entries(data, family):
         if type(rec) is not dict or type(rec.get('entries')) is not list:
             raise ValueError('invalid record')
         for entry in rec['entries']:
-            if type(entry) is not dict or len(entry)!=1:
+            if type(entry) is not dict:
                 raise ValueError('invalid decoded entry')
-            yield next(iter(entry.items()))
+            # The decoder attaches dependent inventory compositions to the
+            # root entry as metadata. Preserve them without traversal or edits.
+            keys=[k for k in entry if k!='__dep_entries']
+            if (len(keys)!=1 or keys[0].startswith('__')
+                    or ('__dep_entries' in entry and type(entry['__dep_entries']) is not list)):
+                raise ValueError('invalid decoded entry')
+            yield keys[0],entry[keys[0]]
 
 
 def scaled_distribution(distribution,multiplier):

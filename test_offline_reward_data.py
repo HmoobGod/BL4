@@ -95,3 +95,14 @@ class OfflineRewardData(unittest.TestCase):
 
     def test_duplicate_json_refused(self):
         with self.assertRaises(ValueError):json.loads('{"a":1,"a":2}',object_pairs_hook=R.no_duplicate_keys)
+
+    def test_dependency_metadata_preserved(self):
+        src=pickups();first=src['inv']['records'][0]['entries'][0]
+        first['__dep_entries']=[{'depTableName':'inv_comp','opaque':{'constant':'9.000000'}}]
+        out,_=R.pickup_patch(src,'1','3')
+        self.assertEqual(out['inv']['records'][0]['entries'][0]['__dep_entries'],first['__dep_entries'])
+        self.assertEqual(amount(out,'currency_eridium_singlestack')['constant'],'3.000000')
+
+    def test_unknown_extra_entry_key_refused(self):
+        src=pickups();src['inv']['records'][0]['entries'][0]['unknown']={}
+        with self.assertRaises(ValueError):R.pickup_patch(src,'1','3')
