@@ -9,6 +9,7 @@ import hashlib
 import json
 import re
 import shutil
+import struct
 import subprocess
 import tempfile
 from pathlib import Path, PurePosixPath
@@ -31,6 +32,19 @@ def checked(path, expected):
     if not re.fullmatch(r'[0-9a-fA-F]{64}', expected or '') or digest(path) != expected.lower():
         raise ValueError('input hash mismatch: ' + path.name)
     return path
+
+
+def verify_raw_ncs(path):
+    # NcsParser supports uncompressed outer frames (flags == 0).
+    # Do not infer compression from failed Oodle loading or accept a
+    # renamed decompressed blob. The declared sizes must match exactly.
+    size=path.stat().st_size
+    if not 16 < size <= MAX_BYTES:
+        raise ValueError('invalid raw NCS size')
+    with path.open('rb') as f:
+        magic,flags,raw,body=struct.unpack('<4sIII',f.read(16))
+    if magic[1:]!=b'NCS' or magic[0]!=1 or flags!=0 or raw!=body or body!=size-16:
+        raise ValueError('not a supported uncompressed NCS frame')
 
 
 def read_json(path):
@@ -119,7 +133,10 @@ class Codec:
         output = self.work / 'output'
         if output.exists():
             shutil.rmtree(output)
-        self.runner([self.binary, path, '--full', '--oodle', self.oodle], self.work)
+        args=[self.binary, path, '--full']
+        if self.oodle is not None:
+            args+=['--oodle',self.oodle]
+        self.runner(args, self.work)
         return output
 
     def decode(self, ncs, target):
@@ -186,12 +203,17 @@ def pack_candidate(repak, original_pak, member, version, original, candidate, wo
 def build(source, source_sha, parser, parser_sha, oodle, oodle_sha, workspace,
           name, kind, quantity='1', cash='1', eridium='1', *, offline_only=False,
           repak=None, repak_sha=None, original_pak=None, pak_sha=None,
-          member=None, pak_version=None, runner=invoke):
+          member=None, pak_version=None, raw_ncs=False, runner=invoke):
     if offline_only is not True:
         raise ValueError('private offline-only acknowledgement required')
     source = checked(source, source_sha)
     parser = checked(parser, parser_sha)
-    oodle = checked(oodle, oodle_sha)
+    if raw_ncs is True:
+        if oodle is not None or oodle_sha is not None:
+            raise ValueError('raw NCS mode must not load Oodle')
+        verify_raw_ncs(source)
+    else:
+        oodle = checked(oodle, oodle_sha)
     if source.stat().st_size > MAX_BYTES or not re.fullmatch(
             r'Nexus-Data-(?:gbx_ue_data_table|inv)[0-9]+\.ncs', source.name):
         raise ValueError('unsupported source NCS filename or size')
@@ -228,9 +250,14 @@ def build(source, source_sha, parser, parser_sha, oodle, oodle_sha, workspace,
         baseline = read_json(decoded)
         # An unchanged encode/decode must succeed before modifying data.
         roundtrip = codec.encode(decoded, work / 'noop')
-        check, _ = codec.decode(roundtrip, work / 'noop_decoded')
+        if raw_ncs:
+            verify_raw_ncs(roundtrip)
+        check, check_metadata = codec.decode(roundtrip, work / 'noop_decoded')
         if not equal_json(read_json(check), baseline):
             raise ValueError('unchanged NCS roundtrip changed decoded fields')
+        if raw_ncs and (not equal_json(read_json(metadata),read_json(check_metadata))
+                        or digest(roundtrip)!=digest(original)):
+            raise ValueError('raw NCS unchanged roundtrip not byte exact')
         edits = work / 'edits'
         edits.mkdir()
         patched = edits / decoded.name
@@ -251,9 +278,13 @@ def build(source, source_sha, parser, parser_sha, oodle, oodle_sha, workspace,
             raise ValueError('typed edit did not preserve projected result')
         write_json(patched, typed)
         candidate = codec.encode(patched, work / 'encoded')
-        redecoded, _ = codec.decode(candidate, work / 'encoded_decoded')
+        if raw_ncs:
+            verify_raw_ncs(candidate)
+        redecoded, candidate_metadata = codec.decode(candidate, work / 'encoded_decoded')
         if not equal_json(read_json(redecoded), read_json(patched)):
             raise ValueError('modified NCS roundtrip changed intended or untouched fields')
+        if raw_ncs and not equal_json(read_json(metadata),read_json(candidate_metadata)):
+            raise ValueError('raw NCS modified roundtrip changed metadata')
         if digest(candidate) == digest(original):
             raise ValueError('encoded candidate unexpectedly identical to source')
         pak = None
@@ -261,13 +292,16 @@ def build(source, source_sha, parser, parser_sha, oodle, oodle_sha, workspace,
             pak = pack_candidate(repak, original_pak, member, pak_version,
                                  original, candidate, work, runner)
         # Check all pinned external inputs again before publishing any files.
-        for path, sha in ((source,source_sha),(parser,parser_sha),(oodle,oodle_sha)):
+        for path, sha in ((source,source_sha),(parser,parser_sha)):
             checked(path, sha)
+        if oodle is not None:
+            checked(oodle,oodle_sha)
         if repak is not None:
             checked(repak, repak_sha)
             checked(original_pak, pak_sha)
         manifest = {'source_name': source.name, 'source_sha256': source_sha.lower(),
-                    'parser_sha256': parser_sha.lower(), 'oodle_sha256': oodle_sha.lower(),
+                    'parser_sha256': parser_sha.lower(), 'oodle_sha256': oodle_sha.lower() if oodle_sha else None,
+                    'raw_ncs': raw_ncs, 'byte_exact_baseline': raw_ncs,
                     'kind': kind, 'quantity': str(quantity), 'cash': str(cash),
                     'eridium': str(eridium), 'changes': changes,
                     'baseline_roundtrip': True, 'modified_roundtrip': True,
@@ -293,13 +327,13 @@ def build(source, source_sha, parser, parser_sha, oodle, oodle_sha, workspace,
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    for key in ('source','source-sha','parser','parser-sha','oodle','oodle-sha',
-                'workspace','name','kind'):
+    for key in ('source','source-sha','parser','parser-sha','workspace','name','kind'):
         p.add_argument('--'+key, required=True)
     for key in ('quantity','cash','eridium'):
         p.add_argument('--'+key, default='1')
-    for key in ('repak','repak-sha','original-pak','pak-sha','member','pak-version'):
+    for key in ('oodle','oodle-sha','repak','repak-sha','original-pak','pak-sha','member','pak-version'):
         p.add_argument('--'+key)
+    p.add_argument('--raw-ncs', action='store_true', help='Explicit uncompressed source frame; no Oodle')
     p.add_argument('--offline-only', action='store_true', required=True)
     args = vars(p.parse_args())
     print(json.dumps(build(**args), indent=2))

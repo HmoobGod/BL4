@@ -2,6 +2,7 @@
 import copy
 import json
 import tempfile
+import struct
 import unittest
 from pathlib import Path
 from test_offline_reward_data import gear, rows
@@ -199,3 +200,45 @@ class OfflineRewardNcs(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'modified NCS roundtrip'):
             self.build(runner=corrupt)
         self.assertFalse((self.root/'candidate').exists())
+
+    def test_raw_frame_validation(self):
+        raw=b'payload'
+        self.source.write_bytes(struct.pack('<4sIII',b'\x01NCS',0,len(raw),len(raw))+raw)
+        B.verify_raw_ncs(self.source)
+        for header in ((b'\x01NCS',3,7,7),(b'\x02NCS',0,7,7),(b'\x01NCS',0,8,7),
+                       (b'\x01NCS',0,8,8),(b'bad!',0,7,7)):
+            self.source.write_bytes(struct.pack('<4sIII',*header)+raw)
+            with self.assertRaises(ValueError):B.verify_raw_ncs(self.source)
+
+    def test_raw_mode_rejects_oodle_and_nonframe(self):
+        with self.assertRaisesRegex(ValueError,'must not load Oodle'):
+            self.build(raw_ncs=True)
+        with self.assertRaisesRegex(ValueError,'not a supported uncompressed'):
+            self.build(raw_ncs=True,oodle=None,oodle_sha=None)
+        self.assertEqual(self.calls,[])
+
+    def test_raw_mode_codec_pipeline(self):
+        def frame(data):
+            payload=json.dumps(data,sort_keys=True).encode()
+            return struct.pack('<4sIII',b'\x01NCS',0,len(payload),len(payload))+payload
+        self.source.write_bytes(frame(gear()))
+        def raw_runner(args,cwd):
+            exe, inp = Path(args[0]), Path(args[1])
+            self.assertEqual(args[2:],['--full'])
+            self.calls.append(inp.suffix)
+            dest=exe.parent/'output'
+            if inp.suffix=='.ncs':
+                B.verify_raw_ncs(inp)
+                data=json.loads(inp.read_bytes()[16:])
+                out=dest/'json';out.mkdir(parents=True)
+                (out/(inp.stem+'.json')).write_text(json.dumps(data))
+                (out/(inp.stem+'_metadata.json')).write_text('{"opaque":true}')
+            else:
+                out=dest/'ncs';out.mkdir(parents=True)
+                (out/(inp.stem+'.ncs')).write_bytes(frame(json.loads(inp.read_text())))
+            return b''
+        manifest=self.build(raw_ncs=True,oodle=None,oodle_sha=None,runner=raw_runner)
+        self.assertTrue(manifest['byte_exact_baseline'])
+        self.assertIsNone(manifest['oodle_sha256'])
+        self.assertEqual(self.calls,['.ncs','.json','.ncs','.json','.ncs'])
+        B.verify_raw_ncs(self.root/'candidate'/self.source.name)

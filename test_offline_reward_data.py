@@ -106,3 +106,17 @@ class OfflineRewardData(unittest.TestCase):
     def test_unknown_extra_entry_key_refused(self):
         src=pickups();src['inv']['records'][0]['entries'][0]['unknown']={}
         with self.assertRaises(ValueError):R.pickup_patch(src,'1','3')
+
+    def test_full_decoder_record_operation_preserved(self):
+        src=gear()
+        e=src['gbx_ue_data_table']['records'][0]['entries'][0]
+        e['__op']=2
+        out,_=R.gear_patch(src,'3')
+        self.assertEqual(out['gbx_ue_data_table']['records'][0]['entries'][0]['__op'],2)
+        self.assertEqual(e['__op'],2)
+
+    def test_target_delete_reference_and_unknown_operation_rejected(self):
+        for op in (1,3,4,True):
+            d=gear()
+            d['gbx_ue_data_table']['records'][0]['entries'][0]['__op']=op
+            with self.assertRaises(ValueError):R.gear_patch(d,'3')

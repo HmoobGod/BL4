@@ -64,10 +64,18 @@ def entries(data, family):
                 raise ValueError('invalid decoded entry')
             # The decoder attaches dependent inventory compositions to the
             # root entry as metadata. Preserve them without traversal or edits.
-            keys=[k for k in entry if k!='__dep_entries']
+            keys=[k for k in entry if k not in ('__dep_entries','__op')]
             if (len(keys)!=1 or keys[0].startswith('__')
                     or ('__dep_entries' in entry and type(entry['__dep_entries']) is not list)):
                 raise ValueError('invalid decoded entry')
+            if '__op' in entry:
+                op=entry['__op']
+                if type(op) is not int or op not in (1,2,3):
+                    raise ValueError('unknown decoded record operation')
+                # Full decoder operation 2 supplies data; delete/ref records
+                # cannot be treated as an actual reward definition.
+                if op!=2 and (keys[0]=='table_enemydrops' or keys[0] in PICKUPS):
+                    raise ValueError('target is not a data definition')
             yield keys[0],entry[keys[0]]
 
 
