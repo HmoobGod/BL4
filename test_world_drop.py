@@ -124,7 +124,75 @@ class WorldDropTests(unittest.TestCase):
         with patch.dict(sys.modules,{'unrealsdk':sdk}):
             m.execute_activation(m.WORLD_DROP_KEY,3.);l=m._health_pulse;self.assertTrue(m.health_active(),f.messages);self.event(l);self.assertAlmostEqual(self.pre(l)[1].value,.45);self.d.post(l);m.stop_health_pulse('restore');l.tick();self.assertFalse(m.health_active());self.assertEqual(len(h.entries),1)
 
+    def quantity_setup(self):
+        C=self.C;f=self.f;self.quantity_native=2;self.quantity_reads=1
+        self.handle.ColumnName=sorted(C.QUANTITY_COLUMNS)[0]
+        path=C.QUANTITY_RESOLVE;prefix,name=path.rsplit(':',1);obj=self.objects[prefix]
+        props=[p('Param','ZStructProperty',Struct=self.param_type),
+            p('Context','ZObjectProperty',PropertyClass=Node(Name='/Script/CoreUObject.Object')),
+            p('ReturnValue','ZIntProperty')]
+        for i,q in enumerate(props):q.PropertyFlags=0x580 if i==2 else 0x80
+        props[0].PropertyFlags|=0x08000102
+        fn=Node(Name=path,Outer=Node(Name=prefix,ClassDefaultObject=obj),NumParams=3,_properties=lambda:props)
+        def resolve(param,owner):
+            self.assertTrue(f.hooks.bypassing);self.calls.append('resolve')
+            for _ in range(self.quantity_reads):
+                self.pre(self.quantity_trial,owner=owner)
+            if self.on_read:self.on_read()
+            return self.quantity_native,param
+        resolve.func=fn;setattr(obj,name,resolve);f.funcs.append(fn);self.quantity_obj=obj;self.quantity_func=resolve
+        binding=C.QuantityBinding(f.funcs,FGbxDefPtr,self.table,WrappedStruct)
+        l=C.QuantityTrial(3.,binding,f.hooks,lambda:(f.pc,f.pawn,f.world,f.eligible),lambda o:lambda:o,lambda:f.now,lambda:f.tid,f.messages.append,lambda:f.allowed)
+        self.quantity_trial=l
+        self.assertTrue(l.begin(),f.messages);self.addCleanup(l.stop,'end');self.event(l)
+        return l
+
+    def resolve_quantity(self,l):
+        return l.pre(self.C.QUANTITY_RESOLVE,self.quantity_obj,
+            Node(Param=self.native,Context=self.actor),self.f.hooks.Unset,self.quantity_func)
+
+    def test_quantity_original_resolved_once(self):
+        l=self.quantity_setup();self.assertEqual(self.resolve_quantity(l),(self.f.hooks.Block,6))
+        self.assertEqual(self.calls,['resolve']);self.assertEqual(l.count,1)
+
+    def test_quantity_no_provenance_preserves_native(self):
+        l=self.quantity_setup();self.quantity_reads=0
+        self.assertEqual(self.resolve_quantity(l),(self.f.hooks.Block,2));self.assertEqual(l.count,0)
+
+    def test_quantity_multiple_reads_ambiguous(self):
+        l=self.quantity_setup();self.quantity_reads=2
+        self.assertEqual(self.resolve_quantity(l),(self.f.hooks.Block,2));self.assertEqual(l.count,0)
+
+    def test_quantity_excludes_probability_and_currency(self):
+        l=self.quantity_setup()
+        for col in (sorted(self.C.WORLD_COLUMNS)[0],'CurrencyAmmo_HowMany_60_E09620F34AF446618F731D8CED6476B2','Unknown'):
+            self.handle.ColumnName=col
+            self.assertEqual(self.resolve_quantity(l),(self.f.hooks.Block,2))
+        self.assertEqual(l.count,0)
+
+    def test_quantity_zero_cap_and_native_above_cap(self):
+        l=self.quantity_setup()
+        for n,v in ((0,0),(10,25),(30,30),(-1,-1)):
+            self.quantity_native=n;self.assertEqual(self.resolve_quantity(l),(self.f.hooks.Block,v))
+        self.assertEqual(l.count,1)
+
+    def test_quantity_permission_loss_returns_original(self):
+        l=self.quantity_setup();self.on_read=lambda:setattr(self.f,'allowed',False)
+        self.assertEqual(self.resolve_quantity(l),(self.f.hooks.Block,2));self.assertEqual(l.count,0)
+        l.tick();self.assertFalse(self.f.hooks.entries)
+
+    def test_quantity_event_ends(self):
+        l=self.quantity_setup();self.d.post(l)
+        self.assertIsNone(self.resolve_quantity(l));self.assertFalse(self.calls)
+
 class WorldDropUI(SimpleF8):
     def test_world_drop_slider_reused(self):
         m=self.m;m._compact_view=True;m._category=2;m._PREVIEW_BY_KEY['drops'].value=3.;seen=[];m.activate_feature=lambda *a:seen.append(a)
         labels=self.render(clicks=['Test ordinary gear drop rate (30 sec)']);self.assertIn('Test ordinary gear drop rate (30 sec)',labels);self.assertEqual(seen,[(m.WORLD_DROP_KEY,3.)])
+
+    def test_quantity_distinct_control(self):
+        m=self.m;m._compact_view=True;m._category=2;m._PREVIEW_BY_KEY['loot_quantity'].value=3.
+        seen=[];m.activate_feature=lambda *a:seen.append(a)
+        labels=self.render(clicks=['Test resolved loot quantity (30 sec)'])
+        self.assertIn('Test resolved loot quantity (30 sec)',labels);self.assertEqual(seen,[(m.QUANTITY_DROP_KEY,3.)])
+        self.assertIsNot(m._PREVIEW_BY_KEY['loot_quantity'],m._PREVIEW_BY_KEY['drops'])

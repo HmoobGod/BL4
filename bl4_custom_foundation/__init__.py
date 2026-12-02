@@ -29,6 +29,7 @@ DIFFICULTY_ERIDIUM_KEY = 'difficulty_eridium_event'
 INDEPENDENT_CURRENCY_KEY = 'independent_currency_event'
 DEDICATED_DROP_KEY = 'dedicated_drop_event'
 WORLD_DROP_KEY = 'world_drop_event'
+QUANTITY_DROP_KEY = 'resolved_gear_quantity'
 COMBINED_DROP_KEY = 'combined_drop_event'
 REWARD_SESSION_KEY = 'reward_session_bundle'
 ADDITIONAL_LUCK_KEY = 'additional_luck_category'
@@ -83,7 +84,7 @@ CATEGORIES = [
         progression_slider('progress_eridium', 'Eridium'),
         progression_slider('progress_enemy_xp', 'Enemy kill XP'),
         progression_slider('progress_mission_xp', 'Mission XP')]),
-    ('loot', 'Loot and Drop Rates', [slider('drops', 'Drop rate multiplier'), SliderOption('overall_loot_luck',1.,1.,10.,step=.1,is_integer=False,display_name='Loot luck (gear category)',description='Experimental gear category only; toggle ON for continuous native modifier. Not an exact drop probability.'), rarity_slider('common_weight', 'Common rarity weight'), rarity_slider('uncommon_weight', 'Uncommon rarity weight'), rarity_slider('rare_weight', 'Rare rarity weight'), rarity_slider('epic_weight', 'Epic rarity weight'), rarity_slider('legendary_weight', 'Legendary rarity weight (selected)'), rarity_slider('pearlescent_weight', 'Pearlescent rarity weight')]),
+    ('loot', 'Loot and Drop Rates', [slider('drops', 'Drop rate multiplier'), SliderOption('loot_quantity',1.,1.,5.,step=.1,is_integer=False,display_name='Loot quantity (experimental)',description='Resolved enemy gear count only; isolated test.'), SliderOption('overall_loot_luck',1.,1.,10.,step=.1,is_integer=False,display_name='Loot luck (gear category)',description='Experimental gear category only; toggle ON for continuous native modifier. Not an exact drop probability.'), rarity_slider('common_weight', 'Common rarity weight'), rarity_slider('uncommon_weight', 'Uncommon rarity weight'), rarity_slider('rare_weight', 'Rare rarity weight'), rarity_slider('epic_weight', 'Epic rarity weight'), rarity_slider('legendary_weight', 'Legendary rarity weight (selected)'), rarity_slider('pearlescent_weight', 'Pearlescent rarity weight')]),
     ('inventory', 'Inventory', [SliderOption(k, 1., 1., 1000., step=1, is_integer=True, display_name=FEATURES[k][0], description='Experimental absolute slots; 1 restores captured original. Never fill above original capacity during testing.') for k in ('backpack_capacity','bank_capacity')]),
     ('movement', 'Movement', [SliderOption('sprint', 1., 1., 3., step=.1, is_integer=False, display_name='Sprint-only speed floor (reference multiplier)', description='Experimental manual mode; walking stays at original floor. Restore combined ground speed first. 1x restores.'), slider('jump', 'Jump velocity multiplier'), *[SliderOption(k, 1., .5, 3., step=.1, is_integer=False, display_name=FEATURES[k][0], description='Local movement attribute; individual toggle; 1x restores. Actual speed/distance unverified.') for k in ('dash_speed', 'glide_speed', 'glide_air_control', 'glide_boost', 'glide_acceleration', 'glide_deceleration')], *[SliderOption(k, 1., .1, 3., step=.1, is_integer=False, display_name=FEATURES[k][0], description='Existing positive vault-power cost; lower may reduce consumption. 1x restores. No free energy or new jump actions.') for k in ('double_jump_cost','dash_cost','glide_cost','grapple_cost','slam_cost')], *[SliderOption(k, 1., FEATURES[k][1], FEATURES[k][2], step=.1, is_integer=False, display_name=FEATURES[k][0], description=('Only while exact native slide is active; toggle ON to follow active slides. 1x restores.' if k=='slide_speed' else 'Local movement field only; native effect unverified. 1x restores.')) for k in ('ladder_ascend','ladder_descend','slam_height','ground_friction','braking_friction','slide_speed')], SliderOption('gravity', 1., .5, 1.5, step=.1, is_integer=False, display_name='Local gravity multiplier', description='Experimental local movement only; lower gravity can increase airborne time. 1x restores.'), SliderOption('walk_speed', 1., 1., 3., step=.1, is_integer=False, display_name='Ground speed floor (reference multiplier)', description='1x restores; higher raises walk/sprint floor. Actual speed varies.')]),
     ('automation', 'Automation', [toggle('auto_reload', 'Automatic reload'), toggle('auto_loot', 'Automatic loot pickup')]),
@@ -93,7 +94,7 @@ CATEGORIES = [
 ]
 PREVIEW = [o for _, _, items in CATEGORIES for o in items if o is not probe]
 _PREVIEW_BY_KEY = {o.identifier: o for o in PREVIEW}
-_COMPACT_OPTIONS = tuple(tuple(o for o in items if o is probe or o.identifier in ('auto_ammo','drops','overall_loot_luck','progress_money','progress_mission_xp','progress_eridium','progress_enemy_xp') or (o.identifier in FEATURES and o.identifier not in DAMAGE_HOLD)) for _, _, items in CATEGORIES)
+_COMPACT_OPTIONS = tuple(tuple(o for o in items if o is probe or o.identifier in ('auto_ammo','drops','loot_quantity','overall_loot_luck','progress_money','progress_mission_xp','progress_eridium','progress_enemy_xp') or (o.identifier in FEATURES and o.identifier not in DAMAGE_HOLD)) for _, _, items in CATEGORIES)
 # Explicit opt-in, separate from legacy saved preview values. Defaults stay vanilla.
 auto_master = BoolOption('persistent_master', False, display_name='Internal activation gate (legacy settings)')
 auto_consent = BoolOption('persistent_offline', False, display_name='I use Offline Local Only; tuning mods disabled')
@@ -810,7 +811,7 @@ def draw():
             continue
         value = displayed_selection(o)
         label = o.display_name + '##' + o.identifier
-        if (o.identifier not in FEATURES or o.identifier in DAMAGE_HOLD) and o is not probe and o.identifier not in REWARD_KEYS and o.identifier not in ('overall_loot_luck','progress_mission_xp'):
+        if (o.identifier not in FEATURES or o.identifier in DAMAGE_HOLD) and o is not probe and o.identifier not in REWARD_KEYS and o.identifier not in ('overall_loot_luck','progress_mission_xp','loot_quantity'):
             ui.text_wrapped(o.display_name + ' — HOLD / preview only')
         if isinstance(o, BoolOption):
             edited, value = ui.checkbox(label, value)
@@ -891,6 +892,11 @@ def draw():
                 continue
             if not health_fault() and not health_active() and isolated_trial_button(ui, 'Test earned '+selected.display_name+' (30 sec)##reward_'+key):
                 activate_feature(key, displayed_selection(selected))
+            continue
+        if key=='loot_quantity':
+            detail('Only a resolved integer with one exact nested gear count table read; no change to rarity or drop probability. Actual drops unverified.')
+            if displayed_selection(o)>1. and not health_fault() and not health_active() and isolated_trial_button(ui,'Test resolved loot quantity (30 sec)'):
+                activate_feature(QUANTITY_DROP_KEY,displayed_selection(o))
             continue
         if key=='drops':
             detail('Experimental dedicated and ordinary enemy gear pool probabilities. Natural local enemy loot only; actual drops unverified.', 'Drop probability tests, not quantity. Unverified.')
@@ -1635,7 +1641,7 @@ def begin_blackboard_reward(key, selection):
 
 
 def make_contract_reward(kind, selection):
-    from .contract_rewards import ContractBinding, ContractRewardTrial, KillXPBinding, KillXPTrial, DifficultyXPBinding, DifficultyXPTrial, EnemyBaseXPBinding, EnemyBaseXPTrial, EridiumOverlapBinding, EridiumOverlapTrial, DifficultyEridiumBinding, DifficultyEridiumTrial, IndependentCurrencyTrial, MissionTableBinding, MissionTableTrial, CashRewardBinding, CashRewardTrial, DedicatedDropBinding, DedicatedDropTrial, WorldDropBinding, WorldDropTrial, CombinedDropBinding, CombinedDropTrial, WORLD_TABLE_TYPE, WORLD_GET, WORLD_READ, WORLD_MAKE, DEF, GETTERS
+    from .contract_rewards import ContractBinding, ContractRewardTrial, KillXPBinding, KillXPTrial, DifficultyXPBinding, DifficultyXPTrial, EnemyBaseXPBinding, EnemyBaseXPTrial, EridiumOverlapBinding, EridiumOverlapTrial, DifficultyEridiumBinding, DifficultyEridiumTrial, IndependentCurrencyTrial, MissionTableBinding, MissionTableTrial, CashRewardBinding, CashRewardTrial, DedicatedDropBinding, DedicatedDropTrial, WorldDropBinding, WorldDropTrial, QuantityBinding, QuantityTrial, QUANTITY_RESOLVE, CombinedDropBinding, CombinedDropTrial, WORLD_TABLE_TYPE, WORLD_GET, WORLD_READ, WORLD_MAKE, DEF, GETTERS
     if health_fault() or health_active() or _automation_leases or (_controller is not None and (_controller.records or _controller.fault)):
         raise ValueError('restore existing features before contract reward calculation trial')
     sdk=sys.modules['unrealsdk'];u=sdk.unreal;hooks=sdk.hooks
@@ -1645,15 +1651,15 @@ def make_contract_reward(kind, selection):
         fs=[f for f in sdk.find_all('Function',exact=False) if str(f.Name)=='AwardKillExperienceToParty']
         session=bound_session(sdk)
     else:
-        defs=[d for d in sdk.find_all('ScriptStruct',exact=False) if d._path_name()==(WORLD_TABLE_TYPE if kind in ('WorldDrop','CombinedDrop') else DEF)]
+        defs=[d for d in sdk.find_all('ScriptStruct',exact=False) if d._path_name()==(WORLD_TABLE_TYPE if kind in ('WorldDrop','CombinedDrop','QuantityDrop') else DEF)]
         if len(defs)!=1:raise ValueError('native reward definition struct unavailable')
-        fs=[f for f in sdk.find_all('Function',exact=False) if str(f.Name) in GETTERS or (kind in ('KillXP','DifficultyXP','EnemyBaseXP') and str(f.Name)=='AwardKillExperienceToParty') or (kind in ('DedicatedDrop','WorldDrop','CombinedDrop') and str(f.Name)=='DropLoot') or (kind in ('WorldDrop','CombinedDrop') and str(f.Name) in (WORLD_GET.rsplit(':',1)[1],WORLD_READ.rsplit(':',1)[1],WORLD_MAKE.rsplit(':',1)[1])) or (kind in ('EridiumOverlap','IndependentCurrency','DifficultyEridium') and str(f.Name)=='OnActorOverlap')]
+        fs=[f for f in sdk.find_all('Function',exact=False) if str(f.Name) in GETTERS or (kind in ('KillXP','DifficultyXP','EnemyBaseXP') and str(f.Name)=='AwardKillExperienceToParty') or (kind in ('DedicatedDrop','WorldDrop','CombinedDrop','QuantityDrop') and str(f.Name)=='DropLoot') or (kind in ('WorldDrop','CombinedDrop','QuantityDrop') and str(f.Name) in (WORLD_GET.rsplit(':',1)[1],WORLD_READ.rsplit(':',1)[1],WORLD_MAKE.rsplit(':',1)[1],QUANTITY_RESOLVE.rsplit(':',1)[1])) or (kind in ('EridiumOverlap','IndependentCurrency','DifficultyEridium') and str(f.Name)=='OnActorOverlap')]
         if kind=='CombinedDrop':
             attrs=[d for d in sdk.find_all('ScriptStruct',exact=False) if d._path_name()==DEF]
             if len(attrs)!=1:raise ValueError('native attribute definition struct unavailable')
             binding=CombinedDropBinding(DedicatedDropBinding(fs,u.FGbxDefPtr,attrs[0]),WorldDropBinding(fs,u.FGbxDefPtr,defs[0],u.WrappedStruct))
             session=bound_session(sdk)
-        else: binding=WorldDropBinding(fs,u.FGbxDefPtr,defs[0],u.WrappedStruct) if kind=='WorldDrop' else DedicatedDropBinding(fs,u.FGbxDefPtr,defs[0]) if kind=='DedicatedDrop' else EnemyBaseXPBinding(fs,u.FGbxDefPtr,defs[0],u.FGameDataHandle) if kind=='EnemyBaseXP' else CashRewardBinding(fs,u.FGbxDefPtr,defs[0],u.FGameDataHandle) if kind=='CashRewards' else MissionTableBinding(fs,u.FGbxDefPtr,defs[0],u.FGameDataHandle) if kind in ('MissionExperience','MissionEridium') else ({'KillXP':KillXPBinding,'DifficultyXP':DifficultyXPBinding,'EridiumOverlap':EridiumOverlapBinding,'DifficultyEridium':DifficultyEridiumBinding,'IndependentCurrency':EridiumOverlapBinding}.get(kind,ContractBinding))(fs,u.FGbxDefPtr,defs[0]);session=bound_session(sdk)
+        else: binding=QuantityBinding(fs,u.FGbxDefPtr,defs[0],u.WrappedStruct) if kind=='QuantityDrop' else WorldDropBinding(fs,u.FGbxDefPtr,defs[0],u.WrappedStruct) if kind=='WorldDrop' else DedicatedDropBinding(fs,u.FGbxDefPtr,defs[0]) if kind=='DedicatedDrop' else EnemyBaseXPBinding(fs,u.FGbxDefPtr,defs[0],u.FGameDataHandle) if kind=='EnemyBaseXP' else CashRewardBinding(fs,u.FGbxDefPtr,defs[0],u.FGameDataHandle) if kind=='CashRewards' else MissionTableBinding(fs,u.FGbxDefPtr,defs[0],u.FGameDataHandle) if kind in ('MissionExperience','MissionEridium') else ({'KillXP':KillXPBinding,'DifficultyXP':DifficultyXPBinding,'EridiumOverlap':EridiumOverlapBinding,'DifficultyEridium':DifficultyEridiumBinding,'IndependentCurrency':EridiumOverlapBinding}.get(kind,ContractBinding))(fs,u.FGbxDefPtr,defs[0]);session=bound_session(sdk)
     def permitted():
         return (mod.is_enabled is True and _offline_confirmed and auto_master.value is not True and not _auto_owned
                 and not _automation_leases and not conflicting_mods() and _monitor_registered
@@ -1663,7 +1669,7 @@ def make_contract_reward(kind, selection):
     if kind=='ObserveXP':
         return KillXPObservation(fs,hooks,lambda:current_session(session),u.WeakPointer,time.monotonic,threading.get_ident,report_live,permitted)
     args=(selection,binding,hooks,lambda:current_session(session),u.WeakPointer,time.monotonic,threading.get_ident,report_live,permitted)
-    return CashRewardTrial(*args) if kind=='CashRewards' else CombinedDropTrial(*args) if kind=='CombinedDrop' else WorldDropTrial(*args) if kind=='WorldDrop' else DedicatedDropTrial(*args) if kind=='DedicatedDrop' else KillXPTrial(*args) if kind=='KillXP' else DifficultyXPTrial(*args) if kind=='DifficultyXP' else EnemyBaseXPTrial(*args) if kind=='EnemyBaseXP' else DifficultyEridiumTrial(*args) if kind=='DifficultyEridium' else EridiumOverlapTrial(*args) if kind=='EridiumOverlap' else IndependentCurrencyTrial(*args) if kind=='IndependentCurrency' else MissionTableTrial(kind.removeprefix('Mission'),*args) if kind in ('MissionExperience','MissionEridium') else ContractRewardTrial(kind,*args)
+    return QuantityTrial(*args) if kind=='QuantityDrop' else CashRewardTrial(*args) if kind=='CashRewards' else CombinedDropTrial(*args) if kind=='CombinedDrop' else WorldDropTrial(*args) if kind=='WorldDrop' else DedicatedDropTrial(*args) if kind=='DedicatedDrop' else KillXPTrial(*args) if kind=='KillXP' else DifficultyXPTrial(*args) if kind=='DifficultyXP' else EnemyBaseXPTrial(*args) if kind=='EnemyBaseXP' else DifficultyEridiumTrial(*args) if kind=='DifficultyEridium' else EridiumOverlapTrial(*args) if kind=='EridiumOverlap' else IndependentCurrencyTrial(*args) if kind=='IndependentCurrency' else MissionTableTrial(kind.removeprefix('Mission'),*args) if kind in ('MissionExperience','MissionEridium') else ContractRewardTrial(kind,*args)
 
 
 def begin_contract_reward(kind, selection):
@@ -2076,7 +2082,7 @@ def activate_feature(key, selection):
             raise ValueError('fault latched; exit game')
         if health_active():
             raise ValueError('stop isolated health recovery first')
-        if key in REWARD_KEYS | CONTRACT_KEYS.keys() | {REWARD_SESSION_KEY,COMBINED_DROP_KEY,WORLD_DROP_KEY,DEDICATED_DROP_KEY,KILL_XP_EVENT_KEY,XP_OBSERVE_KEY,DIFFICULTY_XP_EVENT_KEY,ENEMY_BASE_XP_EVENT_KEY,ERIDIUM_OVERLAP_KEY,DIFFICULTY_ERIDIUM_KEY,INDEPENDENT_CURRENCY_KEY,ADDITIONAL_LUCK_KEY} | CATEGORY_DAMAGE_KEYS | {MELEE_TRIAL_KEY,GUN_TRIAL_KEY,RELOAD_TRIAL_KEY,FIRE_RATE_TRIAL_KEY,CHARGE_TRIAL_KEY,'native_rate_gear_luck','native_rate_health','native_rate_cooldown','native_rate_duration','native_rate_missing_health','native_rate_shield_idle_rate','native_rate_shield_idle_delay','health_pulse','health_overtime','health_regen_native','shield_regen_native','shield_pulse','skill_cooldown','skill_duration','repair_assist','repair_assist_continuous','reload_assist','reload_continuous','loot_vacuum','loot_vacuum_continuous'} and _controller is not None and _controller.records:
+        if key in REWARD_KEYS | CONTRACT_KEYS.keys() | {REWARD_SESSION_KEY,COMBINED_DROP_KEY,WORLD_DROP_KEY,QUANTITY_DROP_KEY,DEDICATED_DROP_KEY,KILL_XP_EVENT_KEY,XP_OBSERVE_KEY,DIFFICULTY_XP_EVENT_KEY,ENEMY_BASE_XP_EVENT_KEY,ERIDIUM_OVERLAP_KEY,DIFFICULTY_ERIDIUM_KEY,INDEPENDENT_CURRENCY_KEY,ADDITIONAL_LUCK_KEY} | CATEGORY_DAMAGE_KEYS | {MELEE_TRIAL_KEY,GUN_TRIAL_KEY,RELOAD_TRIAL_KEY,FIRE_RATE_TRIAL_KEY,CHARGE_TRIAL_KEY,'native_rate_gear_luck','native_rate_health','native_rate_cooldown','native_rate_duration','native_rate_missing_health','native_rate_shield_idle_rate','native_rate_shield_idle_delay','health_pulse','health_overtime','health_regen_native','shield_regen_native','shield_pulse','skill_cooldown','skill_duration','repair_assist','repair_assist_continuous','reload_assist','reload_continuous','loot_vacuum','loot_vacuum_continuous'} and _controller is not None and _controller.records:
             raise ValueError('restore active modifiers before isolated health recovery')
         if not mod.is_enabled:
             raise ValueError('mod disabled')
@@ -2116,6 +2122,9 @@ def execute_activation(key, selection):
         return
     if key == COMBINED_DROP_KEY:
         begin_contract_reward('CombinedDrop',selection)
+        return
+    if key == QUANTITY_DROP_KEY:
+        begin_contract_reward('QuantityDrop',selection)
         return
     if key == WORLD_DROP_KEY:
         begin_contract_reward('WorldDrop',selection)
