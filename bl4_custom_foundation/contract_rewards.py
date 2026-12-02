@@ -16,7 +16,7 @@ EXPR_STRUCT = '/Script/GbxEngine.GbxAttributeExpression'
 TIERS = ('VerySmall', 'Small', 'Medium', 'Large', 'VeryLarge')
 # Every exact name is present in the pinned decoded attribute0/4/6 records.
 KINDS = {k: tuple('Att_Reward_Contract_'+k+'_'+tier for tier in TIERS)
-         for k in ('Experience', 'Eridium')}
+         for k in ('Experience', 'Eridium', 'Cash')}
 GETTERS = {'GetValueOfAttribute': 'ZFloatProperty', 'GetValueOfAttributeAsInteger': 'ZIntProperty'}
 HOOK_ID = 'bl4_custom_contract_reward_calc_r63'
 MAX_RESULT = 100_000_000
@@ -679,7 +679,7 @@ MISSION_COLUMNS = {
 }
 MISSION_DEFS = {
     'Att_Reward_'+category+'Mission_'+kind+'_'+tier: (category+'_'+kind, column)
-    for category in ('Main','Side','Micro') for kind in ('Experience','Eridium')
+    for category in ('Main','Side','Micro') for kind in ('Experience','Eridium','Cash')
     for tier,column in MISSION_COLUMNS.items()
 }
 
@@ -725,6 +725,25 @@ class MissionTableTrial(ContractRewardTrial):
         self.names=tuple(n for n,(r,c) in MISSION_DEFS.items() if r.endswith('_'+kind))
         self.hook_id='bl4_custom_mission_table_r63'
         self.label='mission table '+kind
+
+class CashRewardBinding(MissionTableBinding):
+    """Two distinct cash reward sources, never currency delivery or spend."""
+    def definition(self,name):
+        if name in KINDS['Cash']:
+            return ContractBinding.definition(self,name)
+        if name in MISSION_DEFS and MISSION_DEFS[name][0].endswith('_Cash'):
+            return super().definition(name)
+        raise ValueError('not an exact cash reward definition')
+
+
+class CashRewardTrial(ContractRewardTrial):
+    """One isolated session for the exact contract and mission cash calculations."""
+    def __init__(self,*args):
+        super().__init__('Cash',*args)
+        self.names=(*KINDS['Cash'],*(n for n,(r,c) in MISSION_DEFS.items() if r.endswith('_Cash')))
+        self.hook_id='bl4_custom_mission_contract_cash'
+        self.label='mission and contract cash'
+
 
 # Separate enemy base calculation: no enemy attribute or health writes.
 ENEMY_BASE_XP_NAME = 'Att_Calc_EnemyExperienceFormula'

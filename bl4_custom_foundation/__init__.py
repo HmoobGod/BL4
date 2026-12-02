@@ -32,7 +32,7 @@ WORLD_DROP_KEY = 'world_drop_event'
 COMBINED_DROP_KEY = 'combined_drop_event'
 REWARD_SESSION_KEY = 'reward_session_bundle'
 ADDITIONAL_LUCK_KEY = 'additional_luck_category'
-CONTRACT_KEYS = {'contract_reward_xp':'Experience', 'contract_reward_eridium':'Eridium', 'mission_table_xp':'MissionExperience', 'mission_table_eridium':'MissionEridium'}
+CONTRACT_KEYS = {'contract_reward_xp':'Experience', 'contract_reward_eridium':'Eridium', 'mission_table_xp':'MissionExperience', 'mission_table_eridium':'MissionEridium', 'mission_contract_cash':'CashRewards'}
 FAILED_XP_KEY = 'progress_enemy_xp'
 FAILED_XP_REASON = 'XP experiment failed; disabled pending a different mechanism.'
 NEW_MOVE_KEYS = frozenset(('ladder_ascend', 'ladder_descend', 'slam_height', 'ground_friction', 'braking_friction', 'slide_speed'))
@@ -857,6 +857,10 @@ def draw():
                 activate_feature(DIFFICULTY_ERIDIUM_KEY,displayed_selection(o))
         if key in REWARD_KEYS:
             if key=='progress_money':
+                if displayed_selection(o)>1. and not health_fault() and not health_active() and auto_master.value is not True:
+                    detail('Mission and contract cash calculation only; actual awards unverified. Other currencies unchanged.')
+                    if ui.button('Test mission and contract cash (30 sec)'):
+                        activate_feature('mission_contract_cash',displayed_selection(o))
                 scales=(displayed_selection(o),displayed_selection(_PREVIEW_BY_KEY['progress_eridium']))
                 if max(scales)>1. and not health_fault() and not health_active() and auto_master.value is not True:
                     detail('Independent natural pickup calculation: exact cash and Eridium single stacks only; uses both existing selections. Actual payout and isolation unverified.')
@@ -1631,7 +1635,7 @@ def begin_blackboard_reward(key, selection):
 
 
 def make_contract_reward(kind, selection):
-    from .contract_rewards import ContractBinding, ContractRewardTrial, KillXPBinding, KillXPTrial, DifficultyXPBinding, DifficultyXPTrial, EnemyBaseXPBinding, EnemyBaseXPTrial, EridiumOverlapBinding, EridiumOverlapTrial, DifficultyEridiumBinding, DifficultyEridiumTrial, IndependentCurrencyTrial, MissionTableBinding, MissionTableTrial, DedicatedDropBinding, DedicatedDropTrial, WorldDropBinding, WorldDropTrial, CombinedDropBinding, CombinedDropTrial, WORLD_TABLE_TYPE, WORLD_GET, WORLD_READ, WORLD_MAKE, DEF, GETTERS
+    from .contract_rewards import ContractBinding, ContractRewardTrial, KillXPBinding, KillXPTrial, DifficultyXPBinding, DifficultyXPTrial, EnemyBaseXPBinding, EnemyBaseXPTrial, EridiumOverlapBinding, EridiumOverlapTrial, DifficultyEridiumBinding, DifficultyEridiumTrial, IndependentCurrencyTrial, MissionTableBinding, MissionTableTrial, CashRewardBinding, CashRewardTrial, DedicatedDropBinding, DedicatedDropTrial, WorldDropBinding, WorldDropTrial, CombinedDropBinding, CombinedDropTrial, WORLD_TABLE_TYPE, WORLD_GET, WORLD_READ, WORLD_MAKE, DEF, GETTERS
     if health_fault() or health_active() or _automation_leases or (_controller is not None and (_controller.records or _controller.fault)):
         raise ValueError('restore existing features before contract reward calculation trial')
     sdk=sys.modules['unrealsdk'];u=sdk.unreal;hooks=sdk.hooks
@@ -1649,7 +1653,7 @@ def make_contract_reward(kind, selection):
             if len(attrs)!=1:raise ValueError('native attribute definition struct unavailable')
             binding=CombinedDropBinding(DedicatedDropBinding(fs,u.FGbxDefPtr,attrs[0]),WorldDropBinding(fs,u.FGbxDefPtr,defs[0],u.WrappedStruct))
             session=bound_session(sdk)
-        else: binding=WorldDropBinding(fs,u.FGbxDefPtr,defs[0],u.WrappedStruct) if kind=='WorldDrop' else DedicatedDropBinding(fs,u.FGbxDefPtr,defs[0]) if kind=='DedicatedDrop' else EnemyBaseXPBinding(fs,u.FGbxDefPtr,defs[0],u.FGameDataHandle) if kind=='EnemyBaseXP' else MissionTableBinding(fs,u.FGbxDefPtr,defs[0],u.FGameDataHandle) if kind in ('MissionExperience','MissionEridium') else ({'KillXP':KillXPBinding,'DifficultyXP':DifficultyXPBinding,'EridiumOverlap':EridiumOverlapBinding,'DifficultyEridium':DifficultyEridiumBinding,'IndependentCurrency':EridiumOverlapBinding}.get(kind,ContractBinding))(fs,u.FGbxDefPtr,defs[0]);session=bound_session(sdk)
+        else: binding=WorldDropBinding(fs,u.FGbxDefPtr,defs[0],u.WrappedStruct) if kind=='WorldDrop' else DedicatedDropBinding(fs,u.FGbxDefPtr,defs[0]) if kind=='DedicatedDrop' else EnemyBaseXPBinding(fs,u.FGbxDefPtr,defs[0],u.FGameDataHandle) if kind=='EnemyBaseXP' else CashRewardBinding(fs,u.FGbxDefPtr,defs[0],u.FGameDataHandle) if kind=='CashRewards' else MissionTableBinding(fs,u.FGbxDefPtr,defs[0],u.FGameDataHandle) if kind in ('MissionExperience','MissionEridium') else ({'KillXP':KillXPBinding,'DifficultyXP':DifficultyXPBinding,'EridiumOverlap':EridiumOverlapBinding,'DifficultyEridium':DifficultyEridiumBinding,'IndependentCurrency':EridiumOverlapBinding}.get(kind,ContractBinding))(fs,u.FGbxDefPtr,defs[0]);session=bound_session(sdk)
     def permitted():
         return (mod.is_enabled is True and _offline_confirmed and auto_master.value is not True and not _auto_owned
                 and not _automation_leases and not conflicting_mods() and _monitor_registered
@@ -1659,7 +1663,7 @@ def make_contract_reward(kind, selection):
     if kind=='ObserveXP':
         return KillXPObservation(fs,hooks,lambda:current_session(session),u.WeakPointer,time.monotonic,threading.get_ident,report_live,permitted)
     args=(selection,binding,hooks,lambda:current_session(session),u.WeakPointer,time.monotonic,threading.get_ident,report_live,permitted)
-    return CombinedDropTrial(*args) if kind=='CombinedDrop' else WorldDropTrial(*args) if kind=='WorldDrop' else DedicatedDropTrial(*args) if kind=='DedicatedDrop' else KillXPTrial(*args) if kind=='KillXP' else DifficultyXPTrial(*args) if kind=='DifficultyXP' else EnemyBaseXPTrial(*args) if kind=='EnemyBaseXP' else DifficultyEridiumTrial(*args) if kind=='DifficultyEridium' else EridiumOverlapTrial(*args) if kind=='EridiumOverlap' else IndependentCurrencyTrial(*args) if kind=='IndependentCurrency' else MissionTableTrial(kind.removeprefix('Mission'),*args) if kind in ('MissionExperience','MissionEridium') else ContractRewardTrial(kind,*args)
+    return CashRewardTrial(*args) if kind=='CashRewards' else CombinedDropTrial(*args) if kind=='CombinedDrop' else WorldDropTrial(*args) if kind=='WorldDrop' else DedicatedDropTrial(*args) if kind=='DedicatedDrop' else KillXPTrial(*args) if kind=='KillXP' else DifficultyXPTrial(*args) if kind=='DifficultyXP' else EnemyBaseXPTrial(*args) if kind=='EnemyBaseXP' else DifficultyEridiumTrial(*args) if kind=='DifficultyEridium' else EridiumOverlapTrial(*args) if kind=='EridiumOverlap' else IndependentCurrencyTrial(*args) if kind=='IndependentCurrency' else MissionTableTrial(kind.removeprefix('Mission'),*args) if kind in ('MissionExperience','MissionEridium') else ContractRewardTrial(kind,*args)
 
 
 def begin_contract_reward(kind, selection):

@@ -51,3 +51,42 @@ class MissionTableTests(unittest.TestCase):
         l=self.start();self.assertEqual(self.get(l,default=125.),(self.f.hooks.Block,125.));self.f.now=30.;self.assertIsNone(self.get(l));l.tick();self.assertFalse(self.f.hooks.entries)
     def test_activation_route(self):
         m=self.f.base.m;seen=[];m.begin_contract_reward=lambda *a:seen.append(a);m.execute_activation('mission_table_xp',2.);m.execute_activation('mission_table_eridium',3.);self.assertEqual(seen,[('MissionExperience',2.),('MissionEridium',3.)])
+
+    def cash_lane(self):
+        f=self.f
+        binding=self.C.CashRewardBinding(f.funcs,FGbxDefPtr,f.attr,Handle)
+        return self.C.CashRewardTrial(2.,binding,f.hooks,lambda:(f.pc,f.pawn,f.world,f.eligible),lambda o:lambda:o,lambda:f.now,lambda:f.tid,f.messages.append,lambda:f.allowed)
+
+    def test_cash_contract_and_mission_single_lane(self):
+        l=self.cash_lane();self.assertTrue(l.begin(),self.f.messages)
+        self.assertEqual(len(l.names),20)
+        self.assertEqual(len(self.f.hooks.entries),2)
+        for n in l.names:
+            self.assertEqual(self.get(l,name=n,integer=True),(self.f.hooks.Block,250))
+        l.stop('test');l.tick();self.assertFalse(self.f.hooks.entries)
+
+    def test_cash_does_not_scale_eridium_or_xp_or_unknown(self):
+        l=self.cash_lane();self.assertTrue(l.begin(),self.f.messages)
+        for n in ('Att_Reward_Contract_Eridium_Medium','Att_Reward_MainMission_Experience_Medium','Att_Reward_MainMission_Eridium_Medium','Att_PickupCash_Multiplier','calc_cash_pickup','Att_Reward_Contract_Cash_Unknown'):
+            self.assertIsNone(self.get(l,name=n))
+        self.assertIsNone(self.get(l,name=l.names[0],owner=self.f.pc))
+        self.assertFalse(self.f.calls)
+
+    def test_cash_mission_wrong_row_holds(self):
+        self.f.attr.definitions['Att_Reward_MainMission_Cash_Medium'].Value.AttributeInit.DataTableValue.RowName='Main_Eridium'
+        self.assertFalse(self.cash_lane().begin());self.assertFalse(self.f.hooks.entries)
+
+    def test_cash_contract_wrong_resolver_holds(self):
+        self.f.attr.definitions['Att_Reward_Contract_Cash_Medium'].Value._type=Node()
+        self.assertFalse(self.cash_lane().begin());self.assertFalse(self.f.hooks.entries)
+
+    def test_cash_permission_loss_preserves_original(self):
+        l=self.cash_lane();self.assertTrue(l.begin(),self.f.messages)
+        self.f.on_call=lambda:setattr(self.f,'allowed',False)
+        self.assertEqual(self.get(l,name=l.names[0]),(self.f.hooks.Block,125.))
+        self.assertEqual(len(self.f.calls),1);l.tick();self.assertFalse(self.f.hooks.entries)
+
+    def test_cash_activation_route(self):
+        m=self.f.base.m;seen=[];m.begin_contract_reward=lambda *a:seen.append(a)
+        m.execute_activation('mission_contract_cash',2.)
+        self.assertEqual(seen,[('CashRewards',2.)])
