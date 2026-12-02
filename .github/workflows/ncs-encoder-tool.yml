@@ -1,0 +1,77 @@
+name: Private reward tool - upstream NcsParser build
+on:
+  push:
+    branches: [experimental/gemini-currency-quantity]
+    paths: ['.github/workflows/ncs-encoder-tool.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: Cr4nkSt4r/Borderlands-4.NcsParser
+          ref: b38f5595451c7765db642804e10b09caac19b32e
+          path: upstream
+          persist-credentials: false
+      - name: Pin source and disable source formatting only
+        shell: bash
+        run: |
+          test "$(git -C upstream rev-parse HEAD)" = b38f5595451c7765db642804e10b09caac19b32e
+          python - <<'PY'
+          from pathlib import Path
+          p=Path('upstream/CMakeLists.txt')
+          s=p.read_text()
+          old='set(USE_CLANG_FORMAT true)'
+          assert s.count(old)==1
+          p.write_text(s.replace(old,'set(USE_CLANG_FORMAT false)'))
+          PY
+      - name: Configure and compile upstream codec
+        shell: bash
+        run: |
+          cmake -S upstream -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --config Release --parallel 2
+      - name: Verify executable and package corresponding source
+        shell: bash
+        run: |
+          python - <<'PY'
+          import hashlib, json, shutil, subprocess, zipfile
+          from pathlib import Path
+          paths=[p for p in (Path('build/ncs_parser'),Path('build/Release/ncs_parser.exe')) if p.is_file()]
+          assert len(paths)==1,paths
+          binary=paths[0]
+          output=subprocess.run([str(binary.resolve())],capture_output=True,timeout=15)
+          assert b'usage' in (output.stdout+output.stderr).lower(), output.returncode
+          dest=Path('dist');dest.mkdir()
+          shutil.copy2(binary,dest/binary.name)
+          shutil.copy2('upstream/LICENSE.md',dest/'LICENSE.md')
+          # Include corresponding source, the formatting-only build change,
+          # and build recipe. No game-derived data or proprietary libraries.
+          with zipfile.ZipFile(dest/'corresponding-source.zip','w',zipfile.ZIP_DEFLATED) as z:
+              root=Path('upstream')
+              for p in sorted(root.rglob('*')):
+                  if p.is_file() and '.git' not in p.relative_to(root).parts:
+                      z.write(p,p.relative_to(root))
+              z.write('.github/workflows/ncs-encoder-tool.yml','build-recipe.yml')
+          manifest={'upstream':'https://github.com/Cr4nkSt4r/Borderlands-4.NcsParser',
+                    'commit':'b38f5595451c7765db642804e10b09caac19b32e',
+                    'formatting_only_build_change':True,'oodle_included':False,
+                    'real_codec_roundtrip':False,
+                    'sha256':{p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in dest.iterdir()}}
+          (dest/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ncs-parser-${{ matrix.os }}
+          path: dist/
+          if-no-files-found: error
