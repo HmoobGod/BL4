@@ -219,6 +219,33 @@ def pack_candidate(repak, original_pak, member, version, original, candidate, wo
     return pak
 
 
+def cash_pool_metadata(metadata, changes):
+    """Append exactly one new numeric value, without reindexing old strings.
+
+    The reviewed itempool encoder indexes valueStrings directly when its
+    remap is inactive. Refuse index-width changes and all other metadata edits.
+    """
+    if len(changes)!=1 or changes[0][0]!='itempool_trait_loot_cash':
+        raise ValueError('unsupported cash pool metadata change')
+    _,old,new=changes[0]
+    if not re.fullmatch(r'(?:[2-3][0-9]|40)\.000000',new) or old!='20.000000':
+        raise ValueError('unexpected cash pool string')
+    strings=metadata.get('valueStrings'); count=metadata.get('valueStringsDeclaredCount')
+    remaps=metadata.get('tableRemaps')
+    if (type(strings) is not list or any(type(v) is not str for v in strings)
+            or type(count) is not int or count!=len(strings) or count<2
+            or old not in strings or type(remaps) is not dict or set(remaps)!={'itempool'}
+            or remaps['itempool'].get('valueStrings')!={'count':0,'valueBitWidth':0,'values':[]}):
+        raise ValueError('cash pool string table cannot be safely extended')
+    if new in strings:return metadata
+    if (count-1).bit_length()!=count.bit_length():
+        raise ValueError('cash pool string index width would change')
+    result=dict(metadata)
+    result['valueStrings']=strings+[new]
+    result['valueStringsDeclaredCount']=count+1
+    return result
+
+
 def build(source, source_sha, parser, parser_sha, oodle, oodle_sha, workspace,
           name, kind, quantity='1', cash='1', eridium='1', *, offline_only=False,
           repak=None, repak_sha=None, original_pak=None, pak_sha=None,
@@ -226,6 +253,8 @@ def build(source, source_sha, parser, parser_sha, oodle, oodle_sha, workspace,
           runner=invoke):
     if offline_only is not True:
         raise ValueError('private offline-only acknowledgement required')
+    if kind=='cash-pool' and raw_ncs is not True:
+        raise ValueError('cash pool string extension requires raw NCS mode')
     source = checked(source, source_sha)
     parser = checked(parser, parser_sha)
     if raw_ncs is True:
@@ -240,11 +269,12 @@ def build(source, source_sha, parser, parser_sha, oodle, oodle_sha, workspace,
             raise ValueError('decoder conversion requires raw NCS mode')
         oodle = checked(oodle, oodle_sha)
     if source.stat().st_size > MAX_BYTES or not re.fullmatch(
-            r'Nexus-Data-(?:gbx_ue_data_table|inv|inv_aspect)[0-9]+\.ncs', source.name):
+            r'Nexus-Data-(?:gbx_ue_data_table|inv|inv_aspect|itempool)[0-9]+\.ncs', source.name):
         raise ValueError('unsupported source NCS filename or size')
     if (kind == 'gear' and not source.name.startswith('Nexus-Data-gbx_ue_data_table')) or (
             kind == 'pickup' and not re.fullmatch(r'Nexus-Data-inv[0-9]+\.ncs', source.name)) or (
-            kind == 'cash-aspect' and not re.fullmatch(r'Nexus-Data-inv_aspect[0-9]+\.ncs', source.name)):
+            kind == 'cash-aspect' and not re.fullmatch(r'Nexus-Data-inv_aspect[0-9]+\.ncs', source.name)) or (
+            kind == 'cash-pool' and not re.fullmatch(r'Nexus-Data-itempool[0-9]+\.ncs', source.name)):
         raise ValueError('source family mismatch')
     if not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}', name):
         raise ValueError('invalid candidate name')
@@ -308,13 +338,25 @@ def build(source, source_sha, parser, parser_sha, oodle, oodle_sha, workspace,
         if not equal_json(flatten_typed(typed), transformed):
             raise ValueError('typed edit did not preserve projected result')
         write_json(patched, typed)
+        intended_metadata=read_json(metadata)
+        if kind=='cash-pool':
+            intended_metadata=cash_pool_metadata(intended_metadata,changes)
+            (edits/metadata.name).unlink()
+            write_json(edits/metadata.name,intended_metadata)
         candidate = codec.encode(patched, work / 'encoded')
         if raw_ncs:
             verify_raw_ncs(candidate)
         redecoded, candidate_metadata = codec.decode(candidate, work / 'encoded_decoded')
         if not equal_json(read_json(redecoded), read_json(patched)):
             raise ValueError('modified NCS roundtrip changed intended or untouched fields')
-        if raw_ncs and not equal_json(read_json(metadata),read_json(candidate_metadata)):
+        if raw_ncs and kind=='cash-pool':
+            # Raw frame size changes with an appended string; all other
+            # header fields and metadata must still match exactly.
+            size=candidate.stat().st_size-16
+            intended_metadata=dict(intended_metadata)
+            intended_metadata['ncsHeader']=dict(intended_metadata['ncsHeader'],
+                                              uncompressedSize=size,bodySize=size)
+        if raw_ncs and not equal_json(intended_metadata,read_json(candidate_metadata)):
             raise ValueError('raw NCS modified roundtrip changed metadata')
         if digest(candidate) == digest(codec_source):
             raise ValueError('encoded candidate unexpectedly identical to source')
