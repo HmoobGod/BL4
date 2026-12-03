@@ -253,8 +253,8 @@ def build(source, source_sha, parser, parser_sha, oodle, oodle_sha, workspace,
           runner=invoke):
     if offline_only is not True:
         raise ValueError('private offline-only acknowledgement required')
-    if kind=='cash-pool' and raw_ncs is not True:
-        raise ValueError('cash pool string extension requires raw NCS mode')
+    if kind in ('cash-pool','cash-child') and raw_ncs is not True:
+        raise ValueError('cash pool/child string extension requires raw NCS mode')
     source = checked(source, source_sha)
     parser = checked(parser, parser_sha)
     if raw_ncs is True:
@@ -274,7 +274,8 @@ def build(source, source_sha, parser, parser_sha, oodle, oodle_sha, workspace,
     if (kind == 'gear' and not source.name.startswith('Nexus-Data-gbx_ue_data_table')) or (
             kind == 'pickup' and not re.fullmatch(r'Nexus-Data-inv[0-9]+\.ncs', source.name)) or (
             kind == 'cash-aspect' and not re.fullmatch(r'Nexus-Data-inv_aspect[0-9]+\.ncs', source.name)) or (
-            kind == 'cash-pool' and not re.fullmatch(r'Nexus-Data-itempool[0-9]+\.ncs', source.name)):
+            kind == 'cash-pool' and not re.fullmatch(r'Nexus-Data-itempool[0-9]+\.ncs', source.name)) or (
+            kind == 'cash-child' and source.name not in ('Nexus-Data-inv0.ncs','Nexus-Data-inv4.ncs')):
         raise ValueError('source family mismatch')
     if not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}', name):
         raise ValueError('invalid candidate name')
@@ -325,22 +326,32 @@ def build(source, source_sha, parser, parser_sha, oodle, oodle_sha, workspace,
         shutil.copy2(metadata, edits / metadata.name)
         # Full NcsParser outputs may contain per-node __typeFlags wrappers.
         # Preserve original flags and metadata; only edit reviewed leaf values.
-        projected = flatten_typed(baseline)
-        projection_path = work / 'projection.json'
-        projection_out = work / 'projection_edited.json'
-        write_json(projection_path, projected)
-        changes, _ = prepare(projection_path, projection_out, digest(projection_path),
-                             kind, quantity, cash, eridium)
-        if not changes:
-            raise ValueError('no actual reward change requested')
-        transformed = read_json(projection_out)
-        typed = apply_typed_edits(baseline, projected, transformed)
-        if not equal_json(flatten_typed(typed), transformed):
-            raise ValueError('typed edit did not preserve projected result')
-        write_json(patched, typed)
         intended_metadata=read_json(metadata)
-        if kind=='cash-pool':
-            intended_metadata=cash_pool_metadata(intended_metadata,changes)
+        child_record=None
+        if kind=='cash-child':
+            from cash_child_experiment import edit_cash_child
+            from prepare_offline_reward_data import factor
+            if factor(quantity,5)!=1 or factor(eridium,10)!=1:
+                raise ValueError('ordinary cash child experiment must remain independent')
+            typed,intended_metadata,changes,child_record=edit_cash_child(
+                baseline,intended_metadata,source.name,cash)
+        else:
+            projected = flatten_typed(baseline)
+            projection_path = work / 'projection.json'
+            projection_out = work / 'projection_edited.json'
+            write_json(projection_path, projected)
+            changes, _ = prepare(projection_path, projection_out, digest(projection_path),
+                                 kind, quantity, cash, eridium)
+            if not changes:
+                raise ValueError('no actual reward change requested')
+            transformed = read_json(projection_out)
+            typed = apply_typed_edits(baseline, projected, transformed)
+            if not equal_json(flatten_typed(typed), transformed):
+                raise ValueError('typed edit did not preserve projected result')
+            if kind=='cash-pool':
+                intended_metadata=cash_pool_metadata(intended_metadata,changes)
+        write_json(patched, typed)
+        if kind in ('cash-pool','cash-child'):
             (edits/metadata.name).unlink()
             write_json(edits/metadata.name,intended_metadata)
         candidate = codec.encode(patched, work / 'encoded')
@@ -356,6 +367,10 @@ def build(source, source_sha, parser, parser_sha, oodle, oodle_sha, workspace,
             intended_metadata=dict(intended_metadata)
             intended_metadata['ncsHeader']=dict(intended_metadata['ncsHeader'],
                                               uncompressedSize=size,bodySize=size)
+        if raw_ncs and kind=='cash-child':
+            from cash_child_experiment import expected_child_metadata
+            intended_metadata=expected_child_metadata(intended_metadata,read_json(candidate_metadata),
+                                                      child_record,candidate.stat().st_size-16)
         if raw_ncs and not equal_json(intended_metadata,read_json(candidate_metadata)):
             raise ValueError('raw NCS modified roundtrip changed metadata')
         if digest(candidate) == digest(codec_source):
@@ -384,6 +399,9 @@ def build(source, source_sha, parser, parser_sha, oodle, oodle_sha, workspace,
                     'baseline_roundtrip': True, 'modified_roundtrip': True,
                     'candidate_sha256': digest(candidate), 'offline_only': True,
                     'installed': False, 'gameplay_verified': False}
+        if kind=='cash-child':
+            manifest.update(structural_child_override=True,inheritance_verified=False,
+                            conflicts_with_separate_inventory_reward_paks=True)
         if pak is not None:
             manifest.update(pak_sha256=digest(pak), original_pak_sha256=pak_sha.lower(),
                             repak_sha256=repak_sha.lower(), pak_version=pak_version,
