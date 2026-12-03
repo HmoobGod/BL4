@@ -1,0 +1,126 @@
+name: DLL-free reward collector
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - collect_rewards_ooz.py
+      - .github/workflows/ooz-reward-collector.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: lvlvllvlvllvlvl/oozextract
+          ref: 8acaeb2bc375dd56c413a83aae4e87156136fdac
+          path: upstream-ooz
+          persist-credentials: false
+          lfs: true
+      - name: Build bounded binary from pinned Rust source and lockfile
+        shell: pwsh
+        run: |
+          @'
+          use std::io::{self, Cursor, Read, Write};
+          const MAX: usize = 128 * 1024 * 1024;
+          const MAX_COMP: usize = MAX + 1024 * 1024;
+
+          fn run() -> Result<(), Box<dyn std::error::Error>> {
+              let args: Vec<String> = std::env::args().collect();
+              if args.len() != 3 || args[1] != "decompress" {
+                  return Err("usage: bl4_ooz decompress SIZE".into());
+              }
+              let n: usize = args[2].parse()?;
+              if n == 0 || n > MAX {
+                  return Err("invalid output size".into());
+              }
+              let mut input = Vec::new();
+              io::stdin().lock().take((MAX_COMP + 1) as u64).read_to_end(&mut input)?;
+              if input.is_empty() || input.len() > MAX_COMP {
+                  return Err("invalid input size".into());
+              }
+              let mut cursor = Cursor::new(input.as_slice());
+              let mut output = vec![0u8; n];
+              let count = oozextract::Extractor::new().read(&mut cursor, &mut output)
+                  .map_err(|err| format!("decode failed: {err:?}"))?;
+              if count != n || cursor.position() != input.len() as u64 {
+                  return Err("incomplete output or trailing input".into());
+              }
+              io::stdout().lock().write_all(&output)?;
+              Ok(())
+          }
+          fn main() {
+              if let Err(err) = run() {
+                  eprintln!("{err}");
+                  std::process::exit(1);
+              }
+          }
+          '@ | Set-Content -Encoding utf8 upstream-ooz/src/main.rs
+          Push-Location upstream-ooz
+          cargo build --locked --release --bin unoodle
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Pop-Location
+          New-Item -ItemType Directory -Path bundle | Out-Null
+          Copy-Item upstream-ooz/target/release/unoodle.exe bundle/bl4_ooz.exe
+          Copy-Item collect_rewards_ooz.py,collect_native_ncs.py bundle/
+          (Get-FileHash bundle/bl4_ooz.exe -Algorithm SHA256).Hash.ToLowerInvariant() | Set-Content -Encoding ascii bundle/decoder.sha256
+      - name: Test real decoder protocol and upstream compressed samples
+        shell: pwsh
+        run: |
+          python bundle/collect_rewards_ooz.py --self-test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          @'
+          from pathlib import Path
+          import subprocess, sys
+          sys.path.insert(0, str(Path("bundle").resolve()))
+          from collect_rewards_ooz import decode_block, decoder_from_bundle, load_collector
+          root = Path("upstream-ooz")
+          exe, _ = decoder_from_bundle(Path("bundle").resolve())
+          load_collector(Path("bundle").resolve())
+          checked = []
+          for suffix in ("kraken", "mermaid", "selkie", "leviathan"):
+              matches = [p for p in (root/"testdata").glob("*."+suffix)
+                         if (root/"verify"/p.stem).is_file()]
+              if not matches:
+                  continue
+              p = min(matches, key=lambda x:x.stat().st_size)
+              original = (root/"verify"/p.stem).read_bytes()
+              packed = p.read_bytes()
+              skip = 4 if packed[4] == 0x8C else 8
+              assert int.from_bytes(packed[:skip], "little") == len(original)
+              assert decode_block(exe, packed[skip:], len(original)) == original, p.name
+              checked.append(p.name)
+          assert any(p.endswith(".kraken") for p in checked), "no upstream Kraken fixture tested"
+          print("Exact upstream compressed vector comparisons:", checked)
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Include source provenance and owner instructions
+        shell: pwsh
+        run: |
+          @'
+          BL4 reward-only collection, experimental, no game installation.
+          Close BL4. Extract outside the game and run:
+            python collect_rewards_ooz.py
+          Use the installed game root containing OakGame.
+          Upload only the resulting BL4_Current_Rewards ZIP privately.
+          This build uses oozextract 0.5.7, MIT per upstream Cargo.toml:
+          https://github.com/lvlvllvlvllvlvl/oozextract/tree/8acaeb2bc375dd56c413a83aae4e87156136fdac
+          The wrapper source is in .github/workflows/ooz-reward-collector.yml.
+          The upstream PAK reader is downloaded and identity-checked separately.
+          No proprietary library, game data, or test corpus is included.
+          '@ | Set-Content -Encoding utf8 bundle/README.txt
+          Copy-Item upstream-ooz/Cargo.toml bundle/oozextract-Cargo.toml
+          Copy-Item upstream-ooz/Cargo.lock bundle/oozextract-Cargo.lock
+          Copy-Item .github/workflows/ooz-reward-collector.yml bundle/build-source.yml
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: BL4-DLL-free-reward-collector-Windows
+          path: bundle/
+          if-no-files-found: error
