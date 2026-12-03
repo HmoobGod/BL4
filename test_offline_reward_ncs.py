@@ -305,3 +305,62 @@ class CashPoolMetadata(unittest.TestCase):
             if kind=='width':src['valueStrings']=src['valueStrings'][:4];src['valueStringsDeclaredCount']=4
             if kind=='count':src['valueStringsDeclaredCount']=6
             with self.assertRaises(ValueError):B.cash_pool_metadata(src,[('itempool_trait_loot_cash','20.000000','40.000000')])
+
+
+class CashChildExperiment(unittest.TestCase):
+    def fixture(self,source):
+        import cash_child_experiment as C
+        target,donor=C.TARGETS[source]
+        kind,name,count,body=C.PICKUPS[donor]
+        w=C.w
+        d={'inv':{'records':[{'entries':[
+            {'__op':2,target:w(515,{'inv':w(513,target),'basetype':w(513,"inv'currency_money'"),
+                'body':w(769,C.PICKUPS['currency_money_smallamount'][3]),
+                'aspects':w(514,[w(515,{'parent':w(513,C.PARENT)})])})},
+            {'__op':2,donor:w(515,{'inv':w(513,name),
+                'basetype':w(513,"inv'currency_"+('money' if kind=='cash' else 'eridium')+"'"),
+                'body':w(769,body),'aspects':C.donor_aspects(kind,count)})}]}]}}
+        m={'valueStrings':['a','b','c','d','e','f','g','h','i','j','k'],
+           'valueStringsDeclaredCount':11,'tableRemaps':{'inv':{'valueStrings':dict(C.INACTIVE),
+           'pairVec':dict(C.INACTIVE)}},'ncsHeader':{'uncompressedSize':100,'bodySize':100},
+           'recordTails':{'inv':{'0':{'bitCount':4,'hex':'00'},'1':{'bitCount':5,'hex':'00'}}}}
+        return d,m
+
+    def test_only_ordinary_cash_target_changes_in_both_shards(self):
+        import cash_child_experiment as C
+        for source,(target,donor) in C.TARGETS.items():
+            d,m=self.fixture(source);before=copy.deepcopy(d);mb=copy.deepcopy(m)
+            out,meta,changes,index=C.edit_cash_child(d,m,source,'3')
+            self.assertEqual(d,before);self.assertEqual(m,mb);self.assertEqual(index,0)
+            _,edited=C.definition(out,target)
+            effect=edited['aspects']['value'][0]['value'].pop('attributeeffects')
+            self.assertEqual(out,d);self.assertEqual(effect['__typeFlags'],530)
+            v=effect['value'][0]['value'];self.assertEqual(v['attributetomodify']['value'],"attribute'cash_held'")
+            self.assertEqual(v['modifiervalue']['value']['attribute']['value'],"attribute'calc_cash_pickup'")
+            self.assertEqual(v['modifiervalue']['value']['postscale']['value'],'3.000000')
+            self.assertEqual(meta['valueStrings'][:11],m['valueStrings']);self.assertEqual(len(changes),1)
+
+    def test_unknown_target_or_donor_shape_and_multiplier_rejected(self):
+        import cash_child_experiment as C
+        source='Nexus-Data-inv0.ncs';d,m=self.fixture(source)
+        with self.assertRaises(ValueError):C.edit_cash_child(d,m,source,'4')
+        _,donor=C.definition(d,C.TARGETS[source][1]);donor['aspects']['value'][0]['value']['attributeeffects']['__typeFlags']=514
+        with self.assertRaises(ValueError):C.edit_cash_child(d,m,source,'3')
+
+    def test_index_width_and_remap_rejected(self):
+        import cash_child_experiment as C
+        source='Nexus-Data-inv0.ncs';d,m=self.fixture(source)
+        m['tableRemaps']['inv']['pairVec']['count']=1
+        with self.assertRaises(ValueError):C.edit_cash_child(d,m,source,'3')
+        d,m=self.fixture(source);m['valueStrings']+=['l','m','n'];m['valueStringsDeclaredCount']=14
+        with self.assertRaises(ValueError):C.edit_cash_child(d,m,source,'3')
+
+    def test_only_edited_record_zero_padding_can_change(self):
+        import cash_child_experiment as C
+        _,m=self.fixture('Nexus-Data-inv0.ncs');actual=copy.deepcopy(m)
+        actual['recordTails']['inv']['0']['bitCount']=2
+        expected=C.expected_child_metadata(m,actual,0,110)
+        self.assertEqual(expected['recordTails'],actual['recordTails'])
+        self.assertEqual(expected['ncsHeader']['bodySize'],110)
+        actual['recordTails']['inv']['1']['bitCount']=3
+        with self.assertRaises(ValueError):C.expected_child_metadata(m,actual,0,110)
