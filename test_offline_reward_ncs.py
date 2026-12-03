@@ -283,3 +283,25 @@ class OfflineRewardNcs(unittest.TestCase):
         self.assertEqual(result,expected)
         self.assertEqual(manifest['changes'],[('pickup_cash_aspect','1.000000','3.500000')])
         self.assertFalse(manifest['gameplay_verified'])
+
+
+class CashPoolMetadata(unittest.TestCase):
+    def fixture(self):
+        return {'valueStrings':['a','20.000000','b','c','d'], 'valueStringsDeclaredCount':5,
+                'tableRemaps':{'itempool':{'valueStrings':{'count':0,'valueBitWidth':0,'values':[]}}},
+                'opaque':{'unchanged':True}}
+
+    def test_append_only_keeps_old_indices(self):
+        src=self.fixture();before=copy.deepcopy(src)
+        out=B.cash_pool_metadata(src,[('itempool_trait_loot_cash','20.000000','40.000000')])
+        self.assertEqual(src,before)
+        self.assertEqual(out,dict(src,valueStrings=src['valueStrings']+['40.000000'],valueStringsDeclaredCount=6))
+        self.assertEqual(B.cash_pool_metadata(out,[('itempool_trait_loot_cash','20.000000','40.000000')]),out)
+
+    def test_refuses_remap_and_index_width_growth(self):
+        for kind in ('remap','width','count'):
+            src=self.fixture()
+            if kind=='remap':src['tableRemaps']['itempool']['valueStrings']['count']=1
+            if kind=='width':src['valueStrings']=src['valueStrings'][:4];src['valueStringsDeclaredCount']=4
+            if kind=='count':src['valueStringsDeclaredCount']=6
+            with self.assertRaises(ValueError):B.cash_pool_metadata(src,[('itempool_trait_loot_cash','20.000000','40.000000')])
