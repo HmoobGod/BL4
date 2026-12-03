@@ -364,3 +364,51 @@ class CashChildExperiment(unittest.TestCase):
         self.assertEqual(expected['ncsHeader']['bodySize'],110)
         actual['recordTails']['inv']['1']['bitCount']=3
         with self.assertRaises(ValueError):C.expected_child_metadata(m,actual,0,110)
+
+
+
+class CashEridiumComposition(unittest.TestCase):
+    def fixture(self, source):
+        import cash_child_experiment as C
+        d,m=CashChildExperiment().fixture(source)
+        if source.endswith('inv4.ncs'):
+            key='currency_eridium_multistack'
+            kind,name,count,body=C.PICKUPS[key];w=C.w
+            d['inv']['records'][0]['entries'].append({'__op':2,key:w(515,{
+                'inv':w(513,name),'basetype':w(513,"inv'currency_eridium'"),
+                'body':w(769,body),'aspects':C.donor_aspects(kind,count)})})
+        m['valueStrings']+=['3.000000','15.000000'];m['valueStringsDeclaredCount']+=2
+        # Wider original index range to exercise append-only behavior.
+        m['valueStrings'] += [f'padding-{i}' for i in range(5)]
+        m['valueStringsDeclaredCount']=len(m['valueStrings'])
+        return d,m
+
+    def test_composed_equals_disjoint_independent_edits(self):
+        import cash_child_experiment as C
+        import prepare_offline_reward_data as R
+        for src,(target,_) in C.TARGETS.items():
+            d,m=self.fixture(src);before=copy.deepcopy(d);mb=copy.deepcopy(m)
+            child,_,_,_=C.edit_cash_child(d,m,src,'3')
+            flat=B.flatten_typed(d);picked,ec=R.pickup_patch(flat,'1','3')
+            independent=B.apply_typed_edits(d,flat,picked)
+            out,meta,changes,index=C.edit_cash_eridium(d,m,src,'3','3')
+            key=ec[0][0];self.assertEqual(C.definition(out,target),C.definition(child,target))
+            self.assertEqual(C.definition(out,key),C.definition(independent,key))
+            _,out_target=C.definition(out,target);out_target.pop('aspects');out_target['aspects']=copy.deepcopy(C.definition(d,target)[1]['aspects'])
+            self.assertEqual(out,independent)
+            self.assertEqual(d,before);self.assertEqual(m,mb)
+            self.assertEqual(len(changes),2);self.assertEqual(index,0)
+            self.assertEqual(meta['valueStrings'][:len(m['valueStrings'])],m['valueStrings'])
+
+    def test_reject_neutral_eridium_and_modified_donor(self):
+        import cash_child_experiment as C
+        src='Nexus-Data-inv0.ncs';d,m=self.fixture(src)
+        with self.assertRaises(ValueError):C.edit_cash_eridium(d,m,src,'3','1')
+        _,donor=C.definition(d,C.TARGETS[src][1]);donor['aspects']['value'][0]['value']['attributeeffects']['value'][0]['value']['modifiervalue']['value']['constant']['value']='2.000000'
+        with self.assertRaises(ValueError):C.edit_cash_eridium(d,m,src,'3','3')
+
+    def test_reject_ambiguous_eridium_definition(self):
+        import cash_child_experiment as C
+        src='Nexus-Data-inv4.ncs';d,m=self.fixture(src)
+        entries=d['inv']['records'][0]['entries'];entries.append(copy.deepcopy(entries[-1]))
+        with self.assertRaises(ValueError):C.edit_cash_eridium(d,m,src,'3','3')
