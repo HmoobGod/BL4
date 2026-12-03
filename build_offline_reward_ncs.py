@@ -253,7 +253,7 @@ def build(source, source_sha, parser, parser_sha, oodle, oodle_sha, workspace,
           runner=invoke):
     if offline_only is not True:
         raise ValueError('private offline-only acknowledgement required')
-    if kind in ('cash-pool','cash-child') and raw_ncs is not True:
+    if kind in ('cash-pool','cash-child','cash-eridium') and raw_ncs is not True:
         raise ValueError('cash pool/child string extension requires raw NCS mode')
     source = checked(source, source_sha)
     parser = checked(parser, parser_sha)
@@ -275,7 +275,7 @@ def build(source, source_sha, parser, parser_sha, oodle, oodle_sha, workspace,
             kind == 'pickup' and not re.fullmatch(r'Nexus-Data-inv[0-9]+\.ncs', source.name)) or (
             kind == 'cash-aspect' and not re.fullmatch(r'Nexus-Data-inv_aspect[0-9]+\.ncs', source.name)) or (
             kind == 'cash-pool' and not re.fullmatch(r'Nexus-Data-itempool[0-9]+\.ncs', source.name)) or (
-            kind == 'cash-child' and source.name not in ('Nexus-Data-inv0.ncs','Nexus-Data-inv4.ncs')):
+            kind in ('cash-child','cash-eridium') and source.name not in ('Nexus-Data-inv0.ncs','Nexus-Data-inv4.ncs')):
         raise ValueError('source family mismatch')
     if not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}', name):
         raise ValueError('invalid candidate name')
@@ -328,7 +328,14 @@ def build(source, source_sha, parser, parser_sha, oodle, oodle_sha, workspace,
         # Preserve original flags and metadata; only edit reviewed leaf values.
         intended_metadata=read_json(metadata)
         child_record=None
-        if kind=='cash-child':
+        if kind=='cash-eridium':
+            from cash_child_experiment import edit_cash_eridium
+            from prepare_offline_reward_data import factor
+            if factor(quantity,5)!=1:
+                raise ValueError('separate gear file required')
+            typed,intended_metadata,changes,child_record=edit_cash_eridium(
+                baseline,intended_metadata,source.name,cash,eridium)
+        elif kind=='cash-child':
             from cash_child_experiment import edit_cash_child
             from prepare_offline_reward_data import factor
             if factor(quantity,5)!=1 or factor(eridium,10)!=1:
@@ -351,7 +358,7 @@ def build(source, source_sha, parser, parser_sha, oodle, oodle_sha, workspace,
             if kind=='cash-pool':
                 intended_metadata=cash_pool_metadata(intended_metadata,changes)
         write_json(patched, typed)
-        if kind in ('cash-pool','cash-child'):
+        if kind in ('cash-pool','cash-child','cash-eridium'):
             (edits/metadata.name).unlink()
             write_json(edits/metadata.name,intended_metadata)
         candidate = codec.encode(patched, work / 'encoded')
@@ -367,7 +374,7 @@ def build(source, source_sha, parser, parser_sha, oodle, oodle_sha, workspace,
             intended_metadata=dict(intended_metadata)
             intended_metadata['ncsHeader']=dict(intended_metadata['ncsHeader'],
                                               uncompressedSize=size,bodySize=size)
-        if raw_ncs and kind=='cash-child':
+        if raw_ncs and kind in ('cash-child','cash-eridium'):
             from cash_child_experiment import expected_child_metadata
             intended_metadata=expected_child_metadata(intended_metadata,read_json(candidate_metadata),
                                                       child_record,candidate.stat().st_size-16)
@@ -399,9 +406,10 @@ def build(source, source_sha, parser, parser_sha, oodle, oodle_sha, workspace,
                     'baseline_roundtrip': True, 'modified_roundtrip': True,
                     'candidate_sha256': digest(candidate), 'offline_only': True,
                     'installed': False, 'gameplay_verified': False}
-        if kind=='cash-child':
+        if kind in ('cash-child','cash-eridium'):
             manifest.update(structural_child_override=True,inheritance_verified=False,
-                            conflicts_with_separate_inventory_reward_paks=True)
+                            conflicts_with_separate_inventory_reward_paks=True,
+                            composed_from_same_original=kind=='cash-eridium')
         if pak is not None:
             manifest.update(pak_sha256=digest(pak), original_pak_sha256=pak_sha.lower(),
                             repak_sha256=repak_sha.lower(), pak_version=pak_version,
