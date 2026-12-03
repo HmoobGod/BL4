@@ -96,3 +96,39 @@ def expected_child_metadata(expected,actual,record_index,size):
             raise ValueError('unexpected inventory record tail change')
         old[k]=new[k]
     return result
+
+
+
+def edit_cash_eridium(baseline,metadata,source_name,cash,eridium):
+    """Compose disjoint edits from the SAME original typed inventory shard.
+
+    Validate cash donor against the original before changing Eridium. The
+    result is still experimental; this avoids file collisions, not unknown
+    native inheritance behavior.
+    """
+    from build_offline_reward_ncs import flatten_typed, apply_typed_edits, equal_json
+    from prepare_offline_reward_data import pickup_patch
+    if factor(eridium,10)<=1:
+        raise ValueError('explicit non-neutral Eridium multiplier required')
+    child,meta,changes,index=edit_cash_child(baseline,metadata,source_name,cash)
+    flat=flatten_typed(baseline)
+    transformed,eridium_changes=pickup_patch(flat,'1',eridium)
+    if len(eridium_changes)!=1 or not eridium_changes[0][0].startswith('currency_eridium_'):
+        raise ValueError('expected one independent Eridium edit per inventory shard')
+    eridium_key,old,new=eridium_changes[0]
+    target_key=TARGETS[source_name][0]
+    if eridium_key==target_key:
+        raise ValueError('currency edit collision')
+    eridium_tree=apply_typed_edits(baseline,flat,transformed)
+    _,replacement=definition(eridium_tree,eridium_key)
+    _,original_child_eridium=definition(child,eridium_key)
+    _,original_eridium=definition(baseline,eridium_key)
+    if not equal_json(original_child_eridium,original_eridium):
+        raise ValueError('cash edit changed Eridium record')
+    original_child_eridium.clear();original_child_eridium.update(copy.deepcopy(replacement))
+    strings=meta['valueStrings'];count=meta['valueStringsDeclaredCount']
+    if new not in strings:
+        if (count-1).bit_length()!=count.bit_length():
+            raise ValueError('combined inventory value index width would change')
+        meta=dict(meta,valueStrings=strings+[new],valueStringsDeclaredCount=count+1)
+    return child,meta,changes+eridium_changes,index
