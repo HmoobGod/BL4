@@ -513,6 +513,9 @@ for cls in (CashOnlyPool,CashPoolMetadata,CashChildExperiment):
 from test_offline_reward_ncs import CashEridiumComposition
 for t in flatten(loader.loadTestsFromTestCase(CashEridiumComposition)):
     unique[t.id()]=t
+from test_reward_trial import TrialTests
+for t in flatten(loader.loadTestsFromTestCase(TrialTests)):
+    unique[t.id()]=t
 assert all(not isinstance(t,unittest.loader._FailedTest) for t in unique.values())
 result=unittest.TextTestRunner(verbosity=2).run(unittest.TestSuite(unique.values()))
 raise SystemExit(not result.wasSuccessful())
