@@ -74,7 +74,7 @@ def entries(data, family):
                     raise ValueError('unknown decoded record operation')
                 # Full decoder operation 2 supplies data; delete/ref records
                 # cannot be treated as an actual reward definition.
-                if op!=2 and (keys[0] in ('table_enemydrops','pickup_cash_aspect') or keys[0] in PICKUPS):
+                if op!=2 and (keys[0] in ('table_enemydrops','pickup_cash_aspect','itempool_trait_loot_cash') or keys[0] in PICKUPS):
                     raise ValueError('target is not a data definition')
             yield keys[0],entry[keys[0]]
 
@@ -165,6 +165,39 @@ def pickup_patch(data, cash='1', eridium='1'):
     return out,changes
 
 
+CASH_POOL = 'itempool_trait_loot_cash'
+
+
+def cash_pool_patch(data, cash):
+    """Multiply only the explicit cash-only Loot-rank pool's stack count.
+
+    Native per-pickup level scaling is left untouched; this is not a
+    general cash payout multiplier. Cap at 40 pickups for this experiment.
+    """
+    m=factor(cash,2)
+    out=copy.deepcopy(data)
+    records=list(entries(out,'itempool'))
+    matches=[v for k,v in records if k==CASH_POOL]
+    if len(matches)!=1:raise ValueError('cash-only pool absent or ambiguous')
+    pool=matches[0]
+    expected=[{'item':{'criteria':{'criteria':{'name':[
+        {'currency_money':{'name':{'currency_money':'currency_money'},'tags':[
+            {'currency_money_triplestack':'currency_money_triplestack'},
+            {'currency_money_singlestack':'currency_money_singlestack'}]}},
+        {'type':{'name':{'type':'Type'},'tags':[{'currency_money':'currency_money'}]}}
+    ]}}}}]
+    if (type(pool) is not dict or set(pool)!={'itempool','items','quantity'}
+            or pool['itempool']!='ItemPool_Trait_Loot_Cash' or pool['items']!=expected
+            or pool['quantity']!={'constant':'20.000000','datatablevalue':{'datatable':"gbx_ue_data_table'none'"}}):
+        raise ValueError('cash-only pool identity or quantity differs from reviewed source')
+    old=pool['quantity']['constant'];new=scale_count(old,m,40)
+    changes=[]
+    if old!=new:
+        pool['quantity']['constant']=new
+        changes.append((CASH_POOL,old,new))
+    return out,changes
+
+
 def cash_aspect_patch(data, cash):
     """Experimental inherited ordinary cash payout, not a global formula edit.
 
@@ -232,6 +265,10 @@ def prepare(src,dst,expected_sha,kind,quantity='1',cash='1',eridium='1'):
     elif kind=='pickup':
         if factor(quantity,5)!=1:raise ValueError('separate gear table file required')
         out,changes=pickup_patch(data,cash,eridium)
+    elif kind=='cash-pool':
+        if factor(quantity,5)!=1 or factor(eridium,10)!=1:
+            raise ValueError('separate gear and Eridium files required')
+        out,changes=cash_pool_patch(data,cash)
     elif kind=='cash-aspect':
         if factor(quantity,5)!=1 or factor(eridium,10)!=1:
             raise ValueError('separate gear and Eridium files required')
@@ -244,7 +281,7 @@ def prepare(src,dst,expected_sha,kind,quantity='1',cash='1',eridium='1'):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('kind',choices=('gear','pickup','cash-aspect'));p.add_argument('input');p.add_argument('output')
+    p.add_argument('kind',choices=('gear','pickup','cash-aspect','cash-pool'));p.add_argument('input');p.add_argument('output')
     p.add_argument('--sha256',required=True);p.add_argument('--quantity',default='1')
     p.add_argument('--cash',default='1');p.add_argument('--eridium',default='1')
     p.add_argument('--offline-only',action='store_true',required=True,
