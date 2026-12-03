@@ -182,3 +182,38 @@ class OrdinaryCashAspect(unittest.TestCase):
             changes,_=R.prepare(src,dst,sha,'cash-aspect','1','3','1')
             self.assertEqual(len(changes),1)
             self.assertEqual(cash_value(json.loads(dst.read_text()))['postscale'],'3.000000')
+
+
+def cash_pool_fixture():
+    pool={'itempool':'ItemPool_Trait_Loot_Cash','items':[{'item':{'criteria':{'criteria':{'name':[
+        {'currency_money':{'name':{'currency_money':'currency_money'},'tags':[
+            {'currency_money_triplestack':'currency_money_triplestack'},
+            {'currency_money_singlestack':'currency_money_singlestack'}]}},
+        {'type':{'name':{'type':'Type'},'tags':[{'currency_money':'currency_money'}]}}
+    ]}}}}], 'quantity':{'constant':'20.000000','datatablevalue':{'datatable':"gbx_ue_data_table'none'"}}}
+    return {'itempool':{'records':[{'entries':[{'__op':2,R.CASH_POOL:pool},
+        {'__op':2,'other_pool':{'quantity':const(5)}}]}]}}
+
+
+class CashOnlyPool(unittest.TestCase):
+    def test_only_cash_stack_quantity_changes(self):
+        src=cash_pool_fixture();before=copy.deepcopy(src)
+        out,changes=R.cash_pool_patch(src,'2')
+        self.assertEqual(src,before)
+        expected=copy.deepcopy(src)
+        dict(R.entries(expected,'itempool'))[R.CASH_POOL]['quantity']['constant']='40.000000'
+        self.assertEqual(out,expected)
+        self.assertEqual(changes,[(R.CASH_POOL,'20.000000','40.000000')])
+
+    def test_reject_changed_pool_and_out_of_range(self):
+        src=cash_pool_fixture()
+        with self.assertRaises(ValueError):R.cash_pool_patch(src,'3')
+        dict(R.entries(src,'itempool'))[R.CASH_POOL]['items'].append({'item':{'handle':"inv'currency_eridium_singlestack'"}})
+        with self.assertRaises(ValueError):R.cash_pool_patch(src,'2')
+
+    def test_duplicate_and_removed_cash_pool_rejected(self):
+        for op in (1,3):
+            src=cash_pool_fixture();src['itempool']['records'][0]['entries'][0]['__op']=op
+            with self.assertRaises(ValueError):R.cash_pool_patch(src,'2')
+        src=cash_pool_fixture();items=src['itempool']['records'][0]['entries'];items.append(copy.deepcopy(items[0]))
+        with self.assertRaises(ValueError):R.cash_pool_patch(src,'2')
