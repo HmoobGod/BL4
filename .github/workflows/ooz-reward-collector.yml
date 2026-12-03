@@ -69,7 +69,8 @@ jobs:
           Pop-Location
           New-Item -ItemType Directory -Path bundle | Out-Null
           Copy-Item upstream-ooz/target/release/unoodle.exe bundle/bl4_ooz.exe
-          Copy-Item collect_rewards_ooz.py,collect_native_ncs.py bundle/
+          python -c "import pathlib,subprocess; [(pathlib.Path('bundle') / name).write_bytes(subprocess.check_output(['git','show','HEAD:'+name])) for name in ('collect_rewards_ooz.py','collect_native_ncs.py')]"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           (Get-FileHash bundle/bl4_ooz.exe -Algorithm SHA256).Hash.ToLowerInvariant() | Set-Content -Encoding ascii bundle/decoder.sha256
       - name: Test real decoder protocol and upstream compressed samples
         shell: pwsh
