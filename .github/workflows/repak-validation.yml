@@ -1,0 +1,34 @@
+name: Real repak V11 validation
+on:
+  push:
+    branches: [experimental/gemini-currency-quantity]
+    paths: ['.github/workflows/repak-validation.yml','test_real_repak.py','build_offline_reward_ncs.py']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  repak:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Read-only collection regressions
+        run: python3 -m unittest -v test_collect_native_ncs
+      - name: Recover pinned repak release
+        run: |
+          curl --fail --location --retry 2 --max-time 60 https://github.com/trumank/repak/releases/download/v0.2.3/repak_cli-x86_64-unknown-linux-gnu.tar.xz -o repak.tar.xz
+          echo '933bdb8e26f34e8fd70ea50201efca39df041de58aa83b1cd6eb83da124a2046  repak.tar.xz' | sha256sum -c -
+          mkdir repak_tool
+          tar -xJf repak.tar.xz -C repak_tool
+          find repak_tool -type f
+          REPAK="$(find "$PWD/repak_tool" -type f -name repak -print -quit)"
+          test -n "$REPAK"
+          "$REPAK" --version
+          python3 test_real_repak.py "$REPAK"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: repak-v023-linux-verified
+          path: repak.tar.xz
+          if-no-files-found: error

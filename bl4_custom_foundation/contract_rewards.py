@@ -16,7 +16,7 @@ EXPR_STRUCT = '/Script/GbxEngine.GbxAttributeExpression'
 TIERS = ('VerySmall', 'Small', 'Medium', 'Large', 'VeryLarge')
 # Every exact name is present in the pinned decoded attribute0/4/6 records.
 KINDS = {k: tuple('Att_Reward_Contract_'+k+'_'+tier for tier in TIERS)
-         for k in ('Experience', 'Eridium')}
+         for k in ('Experience', 'Eridium', 'Cash')}
 GETTERS = {'GetValueOfAttribute': 'ZFloatProperty', 'GetValueOfAttributeAsInteger': 'ZIntProperty'}
 HOOK_ID = 'bl4_custom_contract_reward_calc_r63'
 MAX_RESULT = 100_000_000
@@ -679,7 +679,7 @@ MISSION_COLUMNS = {
 }
 MISSION_DEFS = {
     'Att_Reward_'+category+'Mission_'+kind+'_'+tier: (category+'_'+kind, column)
-    for category in ('Main','Side','Micro') for kind in ('Experience','Eridium')
+    for category in ('Main','Side','Micro') for kind in ('Experience','Eridium','Cash')
     for tier,column in MISSION_COLUMNS.items()
 }
 
@@ -725,6 +725,25 @@ class MissionTableTrial(ContractRewardTrial):
         self.names=tuple(n for n,(r,c) in MISSION_DEFS.items() if r.endswith('_'+kind))
         self.hook_id='bl4_custom_mission_table_r63'
         self.label='mission table '+kind
+
+class CashRewardBinding(MissionTableBinding):
+    """Two distinct cash reward sources, never currency delivery or spend."""
+    def definition(self,name):
+        if name in KINDS['Cash']:
+            return ContractBinding.definition(self,name)
+        if name in MISSION_DEFS and MISSION_DEFS[name][0].endswith('_Cash'):
+            return super().definition(name)
+        raise ValueError('not an exact cash reward definition')
+
+
+class CashRewardTrial(ContractRewardTrial):
+    """One isolated session for the exact contract and mission cash calculations."""
+    def __init__(self,*args):
+        super().__init__('Cash',*args)
+        self.names=(*KINDS['Cash'],*(n for n,(r,c) in MISSION_DEFS.items() if r.endswith('_Cash')))
+        self.hook_id='bl4_custom_mission_contract_cash'
+        self.label='mission and contract cash'
+
 
 # Separate enemy base calculation: no enemy attribute or health writes.
 ENEMY_BASE_XP_NAME = 'Att_Calc_EnemyExperienceFormula'
@@ -1033,17 +1052,21 @@ class WorldDropBinding:
     FGbxParam is opaque. Never inspect or construct its storage manually.
     The original native result is retained if conversion or scope fails.
     """
+    columns=WORLD_COLUMNS
+
+    def signature_specs(self):
+        return {
+            WORLD_GET:(('ValueHandle','ZStructProperty',WORLD_HANDLE),('ContextSource','ZObjectProperty','/Script/CoreUObject.Object'),('ReturnValue','ZStructProperty',WORLD_PARAM)),
+            WORLD_READ:(('GbxParam','ZStructProperty',WORLD_PARAM),('Context','ZObjectProperty','/Script/CoreUObject.Object'),('ReturnValue','ZFloatProperty','')),
+            WORLD_MAKE:(('Value','ZFloatProperty',''),('ReturnValue','ZStructProperty',WORLD_PARAM))}
+
     def __init__(self,functions,def_type,table_struct,wrapped_type):
         self.def_type,self.table_struct,self.wrapped_type=def_type,table_struct,wrapped_type
         if table_struct._path_name()!=WORLD_TABLE_TYPE:raise ValueError('wrong table definition type')
         self.names=(WORLD_TABLE,)
         self.bound={};self.fn_ids={};self.param_type=None;self.handle_type=None
         self.const_out={}
-        signatures={
-            WORLD_GET:(('ValueHandle','ZStructProperty',WORLD_HANDLE),('ContextSource','ZObjectProperty','/Script/CoreUObject.Object'),('ReturnValue','ZStructProperty',WORLD_PARAM)),
-            WORLD_READ:(('GbxParam','ZStructProperty',WORLD_PARAM),('Context','ZObjectProperty','/Script/CoreUObject.Object'),('ReturnValue','ZFloatProperty','')),
-            WORLD_MAKE:(('Value','ZFloatProperty',''),('ReturnValue','ZStructProperty',WORLD_PARAM))}
-        for path,sig in signatures.items():
+        for path,sig in self.signature_specs().items():
             matches=[f for f in functions if f._path_name()==path]
             if len(matches)!=1:raise ValueError('world loot API unavailable: '+path)
             fn=matches[0];ps=tuple(fn._properties())
@@ -1092,7 +1115,7 @@ class WorldDropBinding:
         prop(h._type,'DataTable','ZGbxDefPtrProperty')
         for name in ('RowName','ColumnName'):prop(h._type,name,'ZNameProperty')
         row,col=h.RowName,h.ColumnName
-        if type(row) is not str or type(col) is not str or row not in WORLD_ROWS or col not in WORLD_COLUMNS:return None
+        if type(row) is not str or type(col) is not str or row not in WORLD_ROWS or col not in self.columns:return None
         if type(h.DataTable) is not self.def_type or h.DataTable._name!=WORLD_TABLE:return None
         return (self.table_token(h.DataTable),row,col)
 
@@ -1178,6 +1201,118 @@ class WorldDropTrial(DedicatedDropTrial):
             if original is not None:return self.hooks.Block,original
             self.fault=True;return None
         finally:self.busy=False
+
+
+# Separate gear quantity: the weighted distribution is never decoded or rerolled.
+QUANTITY_RESOLVE='/Script/GbxEngine.GbxParamBlueprintLibrary:Resolve_Int'
+QUANTITY_COLUMNS=frozenset((
+    'Guns_HowMany_61_9DA525DF4203F34702DC1F8EEE38F2B1',
+    'Shields_HowMany_62_7EF7DC344C146AA40A29818F6FD70E77',
+    'GrenadesGadgets_HowMany_63_F6AC0DD6421645D925BD5EBE132CF14E',
+    'RepKits_HowMany_64_2A2CB25E4563F7F7019C09850702ADB3',
+    'Enhancements_HowMany_65_49440B4643EF2A874DDD25AB45206C63',
+    'ClassMods_HowMany_66_F704E46A4BFA6A12784FD89A67AC9FDD'))
+QUANTITY_CAP=25
+
+
+class QuantityBinding(WorldDropBinding):
+    columns=QUANTITY_COLUMNS
+
+    def signature_specs(self):
+        return {
+            WORLD_GET:super().signature_specs()[WORLD_GET],
+            QUANTITY_RESOLVE:(('Param','ZStructProperty',WORLD_PARAM),
+                ('Context','ZObjectProperty','/Script/CoreUObject.Object'),
+                ('ReturnValue','ZIntProperty',''))}
+
+    def __init__(self,*args):
+        super().__init__(*args)
+        self.apis[QUANTITY_RESOLVE]=(self.fn_ids[QUANTITY_RESOLVE],
+            identity(self.bound[QUANTITY_RESOLVE][0]),True)
+
+    def resolved_integer(self,result):
+        value=result[0] if type(result) is tuple and result else result
+        if type(value) is not int:raise ValueError('non-integer quantity result')
+        return value
+
+    def validate_resolved_return(self,result):
+        if self.const_out[QUANTITY_RESOLVE]:
+            if type(result) is not tuple or len(result)!=2:raise ValueError('quantity const input echo missing')
+            self.param(result[1])
+        elif type(result) is tuple:raise ValueError('unexpected quantity output')
+
+
+class QuantityTrial(DedicatedDropTrial):
+    """Experimental nested provenance, not a verified native pool-loop hook.
+
+    The original integer resolver is called once. Only a single matching
+    reflected quantity cell read nested within that call is admitted.
+    No standalone RNG draw, pool generation, mutation or extra DropLoot.
+    """
+    event_label='resolved enemy gear quantity experiment; reflected nesting required'
+
+    def __init__(self,scale,*args):
+        super().__init__(scale,*args)
+        self.hook_id='bl4_custom_resolved_gear_quantity'
+        self.label='resolved enemy gear quantity'
+        self.pending=None
+
+    def _cleanup(self):
+        self.pending=None
+        super()._cleanup()
+
+    def pre(self,path,obj,args,ret,func):
+        # A nested callback must not invoke another getter or another draw.
+        # Capture only the handle from the actual engine call.
+        if self.pending is not None:
+            p=self.pending
+            try:
+                if (path!=WORLD_GET or ret is not self.hooks.Unset
+                        or (identity(func.func),identity(obj))!=self.binding.apis[path][:2]
+                        or func.func._path_name()!=path or self.thread()!=self.record[2]
+                        or identity(args.ContextSource)!=p['owner']):
+                    p['invalid']=True;return None
+                cell=self.binding.cell(args.ValueHandle)
+                if cell is None or cell[0]!=self.defs[WORLD_TABLE] or p['cell'] is not None:
+                    p['invalid']=True
+                else:p['cell']=cell
+            except Exception:p['invalid']=True
+            return None
+        if (path!=QUANTITY_RESOLVE or self.record is None or self.phase!='active'
+                or self.stop_requested or self.busy or self.fault or not self.callback_ready()
+                or ret is not self.hooks.Unset):return None
+        def eligible(owner):
+            return (self.gate() and self.permission() and not self.stop_requested and not self.fault
+                and self.clock()<self.record[3] and self._registered()
+                and identity(owner)==self.event[1]
+                and self.binding.definition(WORLD_TABLE)==self.defs[WORLD_TABLE])
+        try:
+            if (func.func._path_name()!=path or (identity(func.func),identity(obj))!=self.binding.apis[path][:2]):return None
+            owner=args.Context
+            if owner is None or not eligible(owner):return None
+            param=self.binding.param(args.Param)
+        except Exception:self.stop('quantity admission failed');return None
+        self.busy=True;original=None
+        try:
+            self.pending={'owner':identity(owner),'cell':None,'invalid':False}
+            with self.hooks.prevent_hooking_direct_calls():
+                result=func(param,owner)
+                original=self.binding.resolved_integer(result)
+            witness=self.pending;self.pending=None
+            self.binding.validate_resolved_return(result)
+            # No provenance or an ambiguous nested read: preserve native result.
+            if witness['invalid'] or witness['cell'] is None or not eligible(owner):
+                return self.hooks.Block,original
+            if not 0<original<=QUANTITY_CAP:return self.hooks.Block,original
+            target=min(QUANTITY_CAP,math.floor(original*self.selection+.5))
+            if target>original:self.count+=1
+            return self.hooks.Block,target
+        except Exception:
+            self.stop('quantity resolver fault');self.fault=True
+            if original is not None:return self.hooks.Block,original
+            # SDK cannot safely fabricate a return when original throws.
+            return None
+        finally:self.pending=None;self.busy=False
 
 
 class CombinedDropBinding:
