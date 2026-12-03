@@ -9,7 +9,6 @@ from collections import Counter
 import hashlib
 import json
 from pathlib import Path
-import re
 import subprocess
 import sys
 
@@ -97,7 +96,7 @@ def write_trial(src,dst,digest):
 
 
 def remove_trial(dst,allowed):
-    if not dst.exists():return False
+    if not dst.exists() and not dst.is_symlink():return False
     if dst.is_symlink() or not dst.is_file() or sha(dst) not in allowed:
         raise ValueError('Unexpected file at trial path; will not delete it.')
     dst.unlink();return True
@@ -106,14 +105,19 @@ def remove_trial(dst,allowed):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('action',choices=('audit','stage','rollback'));p.add_argument('--lane',default='gear3x')
-    p.add_argument('--game',required=True,type=Path);p.add_argument('--patch',required=True,type=Path)
-    p.add_argument('--collector-folder',type=Path,required=True,help='Previously verified DLL-free collector folder')
-    a=p.parse_args();here=Path(__file__).resolve().parent;game=a.game.resolve(strict=True);patch=a.patch.resolve(strict=True)
+    p.add_argument('--game',required=True,type=Path);p.add_argument('--patch',type=Path)
+    p.add_argument('--collector-folder',type=Path,help='Previously verified DLL-free collector folder')
+    a=p.parse_args();here=Path(__file__).resolve().parent;game=a.game.resolve(strict=True)
     manifest=json.loads((here/'trial_manifest.json').read_text());lanes=manifest['lanes']
     dst=game/'OakGame/Content/Paks'/TRIAL_NAME
+    if not dst.parent.is_dir() or not dst.parent.resolve().is_relative_to(game):
+        raise ValueError('Invalid game PAK directory.')
     windows_guard(offline=a.action=='stage')
     if a.action=='rollback':
         print('Trial removed.' if remove_trial(dst,{v['sha256'] for v in lanes.values()}) else 'No trial installed.');return
+    if a.patch is None or a.collector_folder is None:
+        raise ValueError('Audit and stage require patch and collector-folder paths.')
+    patch=a.patch.resolve(strict=True)
     if a.lane not in lanes:raise ValueError('Unknown trial lane')
     if dst.exists() or dst.is_symlink():raise ValueError('Rollback the previous trial first.')
     if sha(game/'OakGame/Binaries/Win64/Borderlands4.exe')!=EXE_HASH:raise ValueError('Game executable changed since collection.')
